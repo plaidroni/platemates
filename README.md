@@ -6,6 +6,8 @@ A workout calendar you fill in with friends. Every planned workout is a plate, e
 - **Fast logging.** Weight, reps, sets, warm-ups, drop sets, reps in reserve, notes, bodyweight and time. Works offline and syncs later.
 - **Suggestions.** Each exercise opens with a target worked out from your last sessions: add weight, add a rep, repeat, or ease off.
 - **Celebrations.** New bests, milestones, full weeks and streaks.
+- **Train together.** Join a crew mate's workout. Everyone keeps their own log, and anyone in the session can log sets for anyone else.
+- **Daily habits.** Creatine and a water goal, in the app and on the widget. Always private.
 - **Crews.** One invite link, up to 20 people. See everyone's week, cheer, and nudge.
 
 ## How it runs
@@ -37,13 +39,14 @@ Each person picks what their crew sees. The server enforces it, so hidden detail
 | Which days you trained | yes | yes | yes |
 | New bests as a percentage, sets, time, milestones | | yes | yes |
 | Weights and reps of your best sets | | | yes |
-| Notes, bodyweight, effort, full set lists | never | never | never |
+| Full set lists | in a shared workout only | in a shared workout only | in a shared workout only |
+| Notes, bodyweight, effort, creatine, water | never | never | never |
 
 There is no search and no public profile. Passwords are stretched on the device, then salted and hashed again on the server, and never sent as typed. Whoever runs the Cloudflare account can read the database.
 
 ## Widget endpoint
 
-In the app: **You > Settings > iPhone widget**. That makes a read-only key and a ready script for the free [Scriptable](https://apps.apple.com/app/scriptable/id1405459188) app.
+In the app: **You > Settings > iPhone widget**. That makes a key and a ready script for the free [Scriptable](https://apps.apple.com/app/scriptable/id1405459188) app.
 
 ```
 GET https://<your-server>/widget
@@ -57,6 +60,10 @@ Authorization: Bearer <widget key>      (or ?key=<widget key>)
   "progress": { "done": 1, "total": 5 },
   "tasks": [{ "name": "Deadlift", "target": "3 × 5 at 235 lb", "sets_done": 3, "sets_goal": 3, "done": true }],
   "week": { "done": 3, "goal": 4, "days": [{ "date": "2026-12-28", "title": "Legs", "color": "red", "done": true }] },
+  "habits": [
+    { "id": "creatine", "name": "Creatine", "done": true, "detail": "5 g" },
+    { "id": "water", "name": "Water", "done": false, "detail": "48 oz of 0.9 gal", "amount": 48, "goal": 115.2, "unit": "oz", "progress": 0.42 }
+  ],
   "streak_weeks": 5,
   "next": { "date": "2027-01-04", "weekday": "Monday", "title": "Legs" },
   "crew": [{ "name": "Priya", "color": "blue", "done": true }]
@@ -64,6 +71,16 @@ Authorization: Bearer <widget key>      (or ?key=<widget key>)
 ```
 
 `status` is `todo`, `active`, `done` or `rest`.
+
+Check off a habit with `POST /widget`, as JSON or as query parameters. The reply is the updated payload above.
+
+| Body | Effect |
+|---|---|
+| `{ "habit": "creatine" }` | Flip today's creatine. Add `"done": true` or `false` to set it. |
+| `{ "habit": "water", "add": 16 }` | Add water. `unit` can be `oz`, `ml`, `l` or `gal`; negative numbers take it back. |
+| `{ "habit": "water", "done": true }` | Mark the full goal done |
+
+These two habits are the only thing a widget key can change. Keys made before check-off existed stay read-only (403) until replaced.
 
 ## Run it locally
 

@@ -99,6 +99,28 @@ test('cleanDay bounds hostile input', () => {
   assert.equal(d.focus, undefined); assert.equal(d.done, false); assert.equal(d.ex[0].sets[0].w, 1000); assert.equal(d.ex[0].sets[0].r, 0);
   assert.deepEqual(d.badges, ['count:5']); assert.equal(d.evil, undefined);
 });
+test('sets logged for someone else: applied once, repeats ignored, fixes by id', () => {
+  const day = { date: T, opSeq: 4, ex: [{ id: 'bench-press', sets: [{ i: 'a', w: 60, r: 8, at: 1000 }] }] };
+  const op = (seq, op) => ({ seq, date: T, from: 'P', op });
+  const ex = { id: 'bench-press' };
+  const v = L.withOps(day, [op(4, { k: 'add', ex, set: { i: 'old', w: 1, r: 1 } }), op(5, { k: 'add', ex, set: { i: 'b', w: 60, r: 8, at: 9000 } }), op(6, { k: 'add', ex, set: { i: 'c', w: 60, r: 8, at: 99000 } }), op(7, { k: 'edit', ex, i: 'c', set: { w: 60, r: 7 } }), op(8, { k: 'add', ex: { id: 'dip' }, set: { i: 'd', w: 0, r: 5 } })]);
+  assert.deepEqual(v.ex[0].sets.map((s) => [s.i, s.r]), [['a', 8], ['c', 7]]);
+  assert.equal(v.ex[0].sets[1].by, 'P'); assert.equal(v.ex[1].id, 'dip');
+  assert.deepEqual(L.applyOp(v.ex, { k: 'del', ex, i: 'a' }).find((e) => e.id === 'bench-press').sets.map((s) => s.i), ['c']);
+  const quick = L.withOps({ ...day, ex: [] }, [1, 2, 3].map((n) => op(4 + n, { k: 'add', ex, set: { i: `q${n}`, w: 60, r: 8, at: n * 1000 } })));
+  assert.equal(quick.ex[0].sets.length, 3);
+  assert.equal(L.cleanOp({ k: 'add', ex, set: { r: 0, i: 'z' } }), null);
+  const shown = JSON.stringify(L.liveDay({ ...day, note: 'secret', bw: 80, feel: 2, ex: [{ ...day.ex[0], note: 'secret' }] }));
+  assert.ok(!/secret|bw|feel/.test(shown));
+});
+test('habits', () => {
+  assert.equal(L.fmtGoal(L.DEFAULT_HABITS.goal, 'lb'), '0.9 gal');
+  let r = {}; for (const a of [{ k: 'creatine', on: true }, { k: 'water', add: 16 * L.OZ }, { k: 'water', add: -9999 }, { k: 'water', add: 100 * L.OZ }]) r = L.applyHabit(r, a);
+  const [c, w] = L.habitList(L.DEFAULT_HABITS, r, 'lb');
+  assert.equal(c.done, true); assert.equal(w.done, false); assert.equal(w.amount, 100); assert.equal(w.goal, 115.2);
+  assert.equal(L.waterDone(115 * L.OZ, L.DEFAULT_HABITS.goal), true);
+  assert.equal(L.creatineStreak({ '2026-12-30': { creatine: true }, '2026-12-29': { creatine: true } }, T), 2);
+});
 test('widget payload', () => {
   const p = L.widgetPayload({ days: {}, plan: null, since: '2026-12-28', today: T, units: 'lb', stats: {}, name: 'A' });
   assert.equal(p.status, 'todo'); assert.equal(p.title, 'Legs and arms'); assert.equal(p.tasks.length, 5); assert.equal(p.next.weekday, 'Monday');

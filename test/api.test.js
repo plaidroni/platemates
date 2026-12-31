@@ -81,6 +81,48 @@ test('widget endpoint', async () => {
   await call('DELETE', '/widget-key', {}, b.token);
   assert.ok((await call('GET', `/widget?key=${key}`)).error);
 });
+test('training together: only people in the session can log for each other', async () => {
+  const card = { focus: 'legs', ex: [{ id: 'back-squat', tip: { sets: 4, w: 100, r: 6 } }] }, op = { k: 'add', ex: { id: 'back-squat' }, set: { i: 'x1', w: 100, r: 6, at: Date.now() } };
+  const started = await call('POST', '/live', { date: today, card }, a.token);
+  assert.equal(started.people.length, 1);
+  assert.equal((await call('POST', '/live/op', { to: a.me.id, op }, b.token)).status, 403); // same crew, not joined
+  assert.equal((await call('POST', '/live', { join: started.id, date: today, card }, c.token)).status, 409); // no crew
+  assert.deepEqual((await call('GET', '/crew', null, b.token)).live, []); // Ana already finished today
+  const joined = await call('POST', '/live', { join: started.id, date: today, card }, b.token);
+  assert.equal(joined.people.length, 2);
+  assert.ok(!/secret|"bw"|"feel"/.test(JSON.stringify(joined)));
+  assert.equal((await call('GET', '/crew', null, a.token)).live[0].u, b.me.id);
+  const { seq } = await call('POST', '/live/op', { to: b.me.id, op }, a.token);
+  assert.equal((await call('POST', '/live/op', { to: a.me.id, op }, a.token)).status, 403); // not for yourself
+  const seen = await call('GET', '/live', null, b.token);
+  assert.equal(seen.ops[0].seq, seq); assert.equal(seen.ops[0].from, a.me.id);
+  assert.equal((await call('GET', `/live?tag=${seen.tag}`, null, b.token)).same, true);
+  assert.equal((await call('GET', '/live', null, a.token)).ops.length, 1); // still on its way, so Ana sees it too
+  await call('POST', '/days', { days: [{ date: today, focus: 'legs', ex: [{ id: 'back-squat', sets: [{ ...op.set, by: a.me.id }] }], opSeq: seq, updated: Date.now() }] }, b.token);
+  const after = await call('GET', '/live', null, a.token);
+  assert.equal(after.ops.length, 0); assert.equal(after.people.find((p) => p.id === b.me.id).day.ex[0].sets.length, 1);
+  await call('POST', '/live/leave', {}, b.token);
+  assert.equal((await call('POST', '/live/op', { to: b.me.id, op }, a.token)).status, 403);
+  assert.equal((await call('GET', '/live', null, b.token)).id, null);
+});
+test('habits from the app and the widget', async () => {
+  const { key } = await call('POST', '/widget-key', {}, b.token), W = `/widget?key=${key}`;
+  assert.equal((await call('POST', W, { habit: 'creatine' })).status, 409); // not turned on
+  await call('PATCH', '/me', { habits: { creatine: true, water: true, goal: 3407 } }, b.token);
+  const act = { id: 'w1', date: today, k: 'water', add: 500 };
+  await call('POST', '/habits', { acts: [act] }, b.token);
+  assert.equal((await call('POST', '/habits', { acts: [act] }, b.token)).rows[0].water, 500); // a retry counts once
+  let w = await call('POST', W, { habit: 'creatine' });
+  assert.equal(w.habits[0].done, true);
+  assert.equal((await call('POST', `${W}&habit=creatine&done=false`)).habits[0].done, false);
+  w = await call('POST', W, { habit: 'water', add: 16 }); assert.equal(w.habits[1].amount, 33);
+  w = await call('POST', W, { habit: 'water', done: true }); assert.equal(w.habits[1].done, true);
+  assert.equal((await call('GET', W)).habits[1].progress, 1);
+  assert.equal((await call('POST', W, { habit: 'water', add: 'lots' })).status, 400);
+  assert.equal((await call('GET', '/sync', null, b.token)).habits[0].water, 3407);
+  assert.ok(!JSON.stringify(await call('GET', '/crew', null, a.token)).includes('creatine')); // private
+  await call('DELETE', '/widget-key', {}, b.token);
+});
 test('crew ownership, plan, new code, removal', async () => {
   assert.equal((await call('PATCH', '/crew', { name: 'x' }, b.token)).status, 403);
   const p = await call('PATCH', '/crew', { plan: withPlanVersion(null, ['push', null, null, null, null, null, null], '2026-01-05'), newCode: true }, a.token);

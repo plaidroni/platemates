@@ -5,7 +5,10 @@ import { api, hasServer } from './api.js';
 import { crewData, loadCrew, me, session, setMe, today, toast, units } from './store.js';
 import { Avatar, back, copy, Err, go, Icon, niceDate, Plate, Star, useAction, WeekBar } from './ui.jsx';
 import { barSlots, Calendar } from './calendar.jsx';
+import { openSessions } from './live.js';
 import { rain } from './confetti.js';
+
+const c0 = () => crewData.value;
 
 export const inviteUrl = (code) => `${location.origin}${location.pathname}#/join/${code}`;
 export async function shareInvite() {
@@ -70,7 +73,8 @@ function Crew() {
 function Mate({ r, self, nudged }) {
   const { p } = r, name = p.name;
   const nudge = useAction(async () => { try { await api('POST', '/nudge', { to: p.id }); toast(`${name} will see that you are waiting.`); } catch (e) { toast(e.message); } loadCrew(); });
-  const status = r.active ? 'Training right now' : r.done ? `Did ${(FOCUS[r.focus]?.name || 'a workout').toLowerCase()} today` : r.focus ? `${FOCUS[r.focus].name} today` : 'Rest day';
+  const joinable = !self && openSessions.value.some((s) => c0().live.some((m) => m.id === s.id && m.u === p.id));
+  const status = r.active || joinable ? 'Training right now' : r.done ? `Did ${(FOCUS[r.focus]?.name || 'a workout').toLowerCase()} today` : r.focus ? `${FOCUS[r.focus].name} today` : 'Rest day';
   return (
     <li class={`mate ${r.active ? 'live' : ''}`}>
       <button class="mate-main" onClick={() => go(`crew/${p.id}`)} aria-label={`${self ? 'You' : name}: ${r.wk.done} of ${r.wk.goal} this week. ${status}`}>
@@ -78,7 +82,8 @@ function Mate({ r, self, nudged }) {
         <span class="mate-text"><strong>{self ? 'You' : name}</strong><span class="quiet">{status}{r.streak > 1 && `, ${r.streak} weeks in a row`}</span></span>
         <WeekBar slots={r.slots} label="" />
       </button>
-      {!self && !r.done && !r.active && r.focus && <button class="btn soft slim" disabled={nudged || nudge.busy} onClick={nudge.run}>{nudged ? 'Nudged' : 'Nudge'}</button>}
+      {joinable && <button class="btn soft slim" onClick={() => go(`day/${today.value}`)}>Join in</button>}
+      {!self && !r.done && !r.active && !joinable && r.focus && <button class="btn soft slim" disabled={nudged || nudge.busy} onClick={nudge.run}>{nudged ? 'Nudged' : 'Nudge'}</button>}
     </li>
   );
 }

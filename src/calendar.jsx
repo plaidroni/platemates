@@ -3,6 +3,8 @@ import { FOCUS } from '../shared/catalog.js';
 import { addDays, dow, exerciseList, monday, plannedFocus, setCount, suggest, targetText, weekStats, workSets, WEEKDAYS } from '../shared/logic.js';
 import { exInfo } from '../shared/catalog.js';
 import { blankDay, crewData, days, history, me, plan, saveDay, streak, today, units, week } from './store.js';
+import { live, mates, nameList, openSessions } from './live.js';
+import { Daily } from './habits.jsx';
 import { Avatar, colorOf, go, Icon, niceDate, Plate, Star, WeekBar } from './ui.jsx';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -70,7 +72,15 @@ function Cell({ d, day, planned, since, now, out, onPick, selected }) {
 export const MyCalendar = ({ selected }) => <Calendar log={days.value} planned={plan.value} since={me.value.since} now={today.value} selected={selected} onPick={(d) => go(`day/${d}`)} />;
 
 export function Home() {
-  return <div class="home"><TodayPanel /><CrewStrip /></div>;
+  return <div class="home"><LiveStrip /><TodayPanel /><Daily /><CrewStrip /></div>;
+}
+
+// Someone in your crew is training right now
+function LiveStrip() {
+  const open = openSessions.value[0], l = live.value;
+  if (!l && !open) return null;
+  const names = l ? mates.value.map((p) => p.name) : open.names;
+  return <button class="strip live" onClick={() => go(`day/${today.value}`)}><Icon name="crew" /><span class="strip-text">{l ? (names.length ? `You are training with ${nameList(names)}.` : 'Your shared workout is open.') : `${nameList(names)} ${names.length > 1 ? 'are' : 'is'} training now. Join in?`}</span><Icon name="right" size={20} /></button>;
 }
 
 function TodayPanel() {

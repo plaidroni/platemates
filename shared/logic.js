@@ -313,13 +313,16 @@ const num = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.m
 const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u0009\u000b-\u001f]/g, '').trim().slice(0, n) : undefined);
 const drop = (o) => { for (const k in o) if (o[k] === undefined || o[k] === '') delete o[k]; return o; };
 const KINDS = ['weight', 'body', 'time', 'cardio'];
+// i = set id, at = when it was logged, by = who logged it when that was not you
+export const cleanSet = (s) => drop({
+  w: num(s?.w, 0, 1000) ?? 0, r: num(s?.r, 0, 36000) ?? 0, d: num(s?.d, 0, 1000),
+  t: ['warmup', 'drop'].includes(s?.t) ? s.t : undefined, rir: num(s?.rir, 0, 5),
+  i: str(s?.i, 16), at: num(s?.at, 0, 4e12), by: str(s?.by, 32),
+});
+export const cleanEntry = (e) => drop({ id: str(e?.id, 60) || 'exercise', name: str(e?.name, 50), kind: KINDS.includes(e?.kind) ? e.kind : undefined });
 export const cleanDay = (d, date) => {
   const ex = (Array.isArray(d.ex) ? d.ex : []).slice(0, 30).map((e) => drop({
-    id: str(e?.id, 60) || 'exercise', name: str(e?.name, 50), kind: KINDS.includes(e?.kind) ? e.kind : undefined, note: str(e?.note, 280),
-    sets: (Array.isArray(e?.sets) ? e.sets : []).slice(0, 30).map((s) => drop({
-      w: num(s?.w, 0, 1000) ?? 0, r: num(s?.r, 0, 36000) ?? 0, d: num(s?.d, 0, 1000),
-      t: ['warmup', 'drop'].includes(s?.t) ? s.t : undefined, rir: num(s?.rir, 0, 5),
-    })),
+    ...cleanEntry(e), note: str(e?.note, 280), sets: (Array.isArray(e?.sets) ? e.sets : []).slice(0, 30).map(cleanSet),
   }));
   return drop({
     date, focus: typeof d.focus === 'string' && Object.hasOwn(FOCUS, d.focus) ? d.focus : undefined, done: d.done === true, ex,
@@ -327,7 +330,7 @@ export const cleanDay = (d, date) => {
     feel: num(d.feel, 1, 4), bw: num(d.bw, 20, 400), note: str(d.note, 1000), quick: d.quick === true || undefined,
     prs: (Array.isArray(d.prs) ? d.prs : []).slice(0, 30).map((p) => drop({ id: str(p?.id, 60), name: str(p?.name, 50), kind: KINDS.includes(p?.kind) ? p.kind : 'weight', w: num(p?.w, 0, 1000) ?? 0, r: num(p?.r, 0, 36000) ?? 0, gain: num(p?.gain, 1, 999) ?? 1 })),
     badges: (Array.isArray(d.badges) ? d.badges : []).map((b) => str(b, 60)).filter((b) => /^(count|streak|week|load|club):[\w:.-]+$/.test(b || '')).slice(0, 10),
-    deleted: d.deleted === true || undefined, updated: num(d.updated, 0, 4e12) ?? 0,
+    deleted: d.deleted === true || undefined, opSeq: num(d.opSeq, 0, 1e15), updated: num(d.updated, 0, 4e12) ?? 0,
   });
 };
 export const cleanWeek = (w) => (Array.isArray(w) && w.length === 7 ? w.map((f) => (typeof f === 'string' && Object.hasOwn(FOCUS, f) ? f : null)) : null);
@@ -337,8 +340,75 @@ export const cleanPlan = (p) => {
   return out.length ? out.sort((a, b) => (a.from < b.from ? -1 : 1)) : null;
 };
 
+/* ---------- training together ---------- */
+// What people in the same session see of each other. Notes, bodyweight and effort are left out.
+export const liveDay = (d) => ({
+  date: d.date, focus: d.focus, done: !!d.done, opSeq: d.opSeq || 0,
+  ex: (d.ex || []).map(({ id, name, kind, sets }) => ({ id, ...(name && { name }), ...(kind && { kind }), sets: (sets || []).map(({ rir, ...s }) => s) })),
+  prs: (d.prs || []).map(({ id, name, gain }) => ({ id, name, gain })),
+});
+export const cleanCard = (c) => ({
+  focus: typeof c?.focus === 'string' && Object.hasOwn(FOCUS, c.focus) ? c.focus : null,
+  ex: (Array.isArray(c?.ex) ? c.ex : []).slice(0, 30).map((e) => ({ ...cleanEntry(e), tip: { sets: num(e?.tip?.sets, 1, 20) ?? 3, w: num(e?.tip?.w, 0, 1000) ?? 0, r: num(e?.tip?.r, 0, 36000) ?? 8 } })),
+});
+export const cleanOp = (o) => {
+  const ex = cleanEntry(o?.ex), i = str(o?.i, 16);
+  if (o?.k === 'ex') return { k: 'ex', ex };
+  if (o?.k === 'del' && i) return { k: 'del', ex, i };
+  const set = cleanSet(o?.set); delete set.by;
+  if (!(set.r > 0)) return null;
+  if (o?.k === 'edit' && i) return { k: 'edit', ex, i, set };
+  return o?.k === 'add' && set.i ? { k: 'add', ex, set } : null;
+};
+// Two different people tapping "log" for the same set land seconds apart. One person entering
+// several equal sets in a row is catching up, so those all count.
+export const isRepeat = (entry, set, from) => (entry?.sets || []).some((s) => (s.i && s.i === set.i) || (s.by !== from && s.w === set.w && s.r === set.r && s.t === set.t && s.at && set.at && Math.abs(s.at - set.at) < 20000));
+export const applyOp = (ex, op, from) => {
+  const has = ex.find((e) => e.id === op.ex.id), list = has ? ex : [...ex, { ...op.ex, sets: [] }];
+  const on = (fn) => list.map((e) => (e.id === op.ex.id ? { ...e, sets: fn(e.sets || []) } : e));
+  if (op.k === 'add') return isRepeat(has, op.set, from) ? ex : on((s) => [...s, { ...op.set, by: from }]);
+  if (op.k === 'edit') return has ? on((s) => s.map((x) => (x.i === op.i ? { ...op.set, i: op.i, at: x.at, by: from } : x))) : ex;
+  if (op.k === 'del') return has ? on((s) => s.filter((x) => x.i !== op.i)) : ex;
+  return list;
+};
+// A person's log as everyone should see it: what their phone last saved, plus sets still on their way to it.
+export const withOps = (day, ops) => {
+  let ex = day.ex;
+  for (const o of ops) if (o.seq > (day.opSeq || 0) && o.date === day.date) ex = applyOp(ex, o.op, o.from);
+  return { ...day, ex };
+};
+
+/* ---------- daily habits ---------- */
+export const OZ = 29.5735295625, GAL = OZ * 128;
+export const DEFAULT_HABITS = { creatine: true, water: true, goal: Math.round(0.9 * GAL) }; // ml
+export const cleanHabits = (h) => (h && typeof h === 'object' ? drop({ creatine: h.creatine === true, water: h.water === true, grams: num(h.grams, 0.5, 50), goal: Math.round(num(h.goal, 250, 15000) ?? DEFAULT_HABITS.goal) }) : null);
+export const cleanHabitAct = (a) => {
+  const id = str(a?.id, 20), date = isDate(a?.date) ? a.date : null;
+  if (!id || !date) return null;
+  if (a.k === 'creatine') return { id, date, k: 'creatine', on: a.on === true };
+  const set = num(a.set, 0, 20000), add = num(a.add, -20000, 20000);
+  return a.k === 'water' && (set ?? add) !== undefined ? { id, date, k: 'water', ...(set !== undefined ? { set: Math.round(set) } : { add: Math.round(add) }) } : null;
+};
+export const applyHabit = (row, a) => (a.k === 'creatine'
+  ? { ...row, creatine: a.on }
+  : { ...row, water: Math.max(0, Math.min(20000, a.set ?? (row.water || 0) + a.add)) });
+export const waterDone = (ml, goal) => ml >= goal - 15; // within half an ounce
+export const fmtWater = (ml, u) => (u === 'lb' ? `${Math.round(ml / OZ)} oz` : `${fmtNum(Math.round(ml / 100) / 10)} L`);
+export const fmtGoal = (ml, u) => (u === 'lb' ? `${Math.round((ml / GAL) * 100) / 100} gal` : `${Math.round(ml / 10) / 100} L`);
+export const creatineStreak = (rows, today) => { let n = rows[today]?.creatine ? 1 : 0; for (let d = addDays(today, -1); rows[d]?.creatine; d = addDays(d, -1)) n++; return n; };
+export const habitList = (cfg, row, u) => {
+  if (!cfg) return [];
+  const ml = row?.water || 0, out = [];
+  if (cfg.creatine) out.push({ id: 'creatine', name: 'Creatine', done: !!row?.creatine, detail: cfg.grams ? `${cfg.grams} g` : '' });
+  if (cfg.water) out.push({
+    id: 'water', name: 'Water', done: waterDone(ml, cfg.goal), detail: `${fmtWater(ml, u)} of ${fmtGoal(cfg.goal, u)}`,
+    amount: u === 'lb' ? Math.round(ml / OZ) : Math.round(ml), goal: u === 'lb' ? Math.round((cfg.goal / OZ) * 10) / 10 : cfg.goal, unit: u === 'lb' ? 'oz' : 'ml', progress: Math.min(1, Math.round((ml / cfg.goal) * 100) / 100),
+  });
+  return out;
+};
+
 /* ---------- widget ---------- */
-export const widgetPayload = ({ days, plan, since, today, units, stats, name, crew = [], nudges = [] }) => {
+export const widgetPayload = ({ days, plan, since, today, units, stats, name, crew = [], nudges = [], habits = [] }) => {
   const day = days[today], focus = day?.focus || plannedFocus(plan, today), f = focus && FOCUS[focus];
   const wk = weekStats(days, plan, since, today), history = buildHistory(days, today);
   const list = f ? (day?.ex?.length ? day.ex : exerciseList(focus, days, today)) : [];
@@ -359,6 +429,6 @@ export const widgetPayload = ({ days, plan, since, today, units, stats, name, cr
     version: 1, date: today, weekday: WEEKDAYS[dow(today)], name, status, title: f ? f.name : 'Rest day', color: f ? f.color : 'steel', message,
     progress: { done: tasks.filter((t) => t.done).length, total: tasks.length }, tasks,
     week: { done: wk.done, goal: wk.goal, days: wk.dates.map((d) => { const x = days[d]?.focus || plannedFocus(plan, d); return { date: d, title: x ? FOCUS[x].short : null, color: x ? FOCUS[x].color : null, done: !!days[d]?.done }; }) },
-    streak_weeks: liveStreak(stats, today), next, crew,
+    habits, streak_weeks: liveStreak(stats, today), next, crew,
   };
 };

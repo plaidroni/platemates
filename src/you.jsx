@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'preact/hooks';
 import { COLORS, FOCUS, SHARE_LEVELS, exInfo } from '../shared/catalog.js';
-import { badgeInfo, buildHistory, diffDays, e1rm, fmtNum, fmtShort, fmtSet, nextGoals, setCount, toUnit, volume, weekFor, withPlanVersion, WEEKDAYS } from '../shared/logic.js';
+import { badgeInfo, buildHistory, diffDays, e1rm, fmtGoal, fmtNum, fmtShort, fmtSet, nextGoals, setCount, toUnit, volume, weekFor, withPlanVersion, WEEKDAYS } from '../shared/logic.js';
 import { API, api, deriveKey, hasServer } from './api.js';
 import { crewData, days, me, plan, session, setMe, setWidgetKey, signOut, signOutLocal, streak, syncState, today, toast, units, updateMe, widgetKey, loadCrew } from './store.js';
 import { back, Choice, copy, Err, go, Icon, niceDate, Plate, Sheet, useAction } from './ui.jsx';
 import { widgetScript } from './widget-script.js';
 import { shareInvite } from './crew.jsx';
+import { HabitSheet } from './habits.jsx';
 
 /* ---------- progress ---------- */
 export function YouPage() {
@@ -115,12 +116,14 @@ export function SettingsPage() {
         <div class="field"><span>Units</span><Choice label="Units" value={m.units} onChange={(units) => save({ units })} options={[['lb', 'Pounds'], ['kg', 'Kilograms']]} /></div>
       </section>
 
+      <section><h2>Daily habits</h2><p>{m.habits && (m.habits.creatine || m.habits.water) ? `Tracking ${[m.habits.creatine && 'creatine', m.habits.water && `${fmtGoal(m.habits.goal, m.units)} of water`].filter(Boolean).join(' and ')}.` : 'Creatine and water, checked off each day.'}</p><button class="btn soft" onClick={() => setSheet('habits')}>{m.habits ? 'Change habits' : 'Set up habits'}</button></section>
+
       {signed && <section><h2>What your crew sees</h2>
         <div class="levels" role="radiogroup" aria-label="What your crew sees">{SHARE_LEVELS.map((l) => <button key={l} role="radio" aria-checked={m.share === l} onClick={() => save({ share: l })}><strong>{SHARE_TEXT[l][0]}</strong><span>{SHARE_TEXT[l][1]}</span></button>)}</div>
-        <p class="quiet small">Notes, bodyweight and how a workout felt are never shared. Only your crew can see you, and there is no search or public profile.</p>
+        <p class="quiet small">Notes, bodyweight, creatine, water and how a workout felt are never shared. People you train with in a shared workout see that workout's sets and weights. Only your crew can see you, and there is no search or public profile.</p>
       </section>}
 
-      {signed && <section><h2>iPhone widget</h2><p>See today's exercises on your Home Screen.</p><button class="btn soft" onClick={() => setSheet('widget')}>Set up widget</button></section>}
+      {signed && <section><h2>iPhone widget</h2><p>See today's exercises on your Home Screen, and check off creatine and water.</p><button class="btn soft" onClick={() => setSheet('widget')}>Set up widget</button></section>}
       {signed && m.crew && <CrewSettings />}
 
       <section><h2>Your data</h2>
@@ -131,6 +134,7 @@ export function SettingsPage() {
         {signed && <p class="quiet small">Signed in as {m.username}.</p>}
       </section>
       {sheet === 'plan' && <PlanSheet onClose={() => setSheet(null)} />}
+      {sheet === 'habits' && <HabitSheet onClose={() => setSheet(null)} />}
       {sheet === 'widget' && <WidgetSheet onClose={() => setSheet(null)} />}
       {sheet === 'delete' && <DeleteSheet onClose={() => setSheet(null)} />}
     </div>
@@ -181,20 +185,21 @@ function PlanSheet({ onClose }) {
 }
 
 function WidgetSheet({ onClose }) {
-  const make = useAction(async () => { const r = await api('POST', '/widget-key', {}); setWidgetKey(r.key); setMe({ ...me.value, widget: true }); });
-  const off = useAction(async () => { await api('DELETE', '/widget-key', {}); setWidgetKey(null); setMe({ ...me.value, widget: false }); toast('Widget turned off.'); });
-  const key = widgetKey.value, app = `${location.origin}${location.pathname}`;
+  const make = useAction(async () => { const r = await api('POST', '/widget-key', {}); setWidgetKey(r.key); setMe({ ...me.value, widget: true, widgetWrites: true }); });
+  const off = useAction(async () => { await api('DELETE', '/widget-key', {}); setWidgetKey(null); setMe({ ...me.value, widget: false, widgetWrites: false }); toast('Widget turned off.'); });
+  const old = me.value.widget && !me.value.widgetWrites, key = old ? null : widgetKey.value, app = `${location.origin}${location.pathname}`;
   const cp = async (t, said) => toast((await copy(t)) ? said : 'Copying was blocked. Select the text and copy it by hand.');
   return (
     <Sheet title="iPhone widget" onClose={onClose}>
-      {!key ? <><p>{me.value.widget ? 'A widget key already exists on another device. Making a new one stops the old widget.' : 'The widget uses its own read-only key. It can show your tasks for the day, and it can never change anything.'}</p><Err>{make.error}</Err><button class="btn main" disabled={make.busy} onClick={make.run}>Make widget key</button></>
+      {!key ? <><p>{old ? 'The widget can now check off creatine and water. Your current key can only read, so make a new one and paste the new script into Scriptable.' : me.value.widget ? 'A widget key already exists on another device. Making a new one stops the old widget.' : 'The widget uses its own key. It can show your day and check off creatine and water, and nothing else.'}</p><Err>{make.error}</Err><button class="btn main" disabled={make.busy} onClick={make.run}>Make widget key</button></>
         : <>
           <ol class="steps">
             <li><span>Install the free app <a href="https://apps.apple.com/app/scriptable/id1405459188" target="_blank" rel="noopener">Scriptable</a>.</span></li>
             <li>Copy the script, then paste it into a new script in Scriptable.<button class="btn main" onClick={() => cp(widgetScript(API, key, app), 'Widget script copied.')}>Copy widget script</button></li>
             <li>Add a Scriptable widget to your Home Screen, hold it, tap Edit Widget, and pick your script.</li>
           </ol>
-          <details><summary>Building your own widget or Shortcut?</summary><p>This address returns today's tasks as JSON:</p><textarea class="code" readOnly rows="4" aria-label="Widget address" onFocus={(e) => e.target.select()} value={`${API}/widget?key=${key}`} /><button class="btn soft" onClick={() => cp(`${API}/widget?key=${key}`, 'Address copied.')}>Copy address</button></details>
+          <p class="quiet">On the medium and large widget, tap Creatine or Water to check it off. On the small one, tap anywhere. Scriptable opens for a moment to save it, and iPhone may take a few minutes to redraw the widget.</p>
+          <details><summary>Building your own widget or Shortcut?</summary><p>GET this address for today's tasks and habits as JSON. To check something off, POST to it with <code>&habit=creatine</code>, <code>&habit=water&add=16</code> or <code>&habit=water&done=true</code> at the end.</p><textarea class="code" readOnly rows="4" aria-label="Widget address" onFocus={(e) => e.target.select()} value={`${API}/widget?key=${key}`} /><button class="btn soft" onClick={() => cp(`${API}/widget?key=${key}`, 'Address copied.')}>Copy address</button></details>
           <Err>{off.error || make.error}</Err>
           <div class="row"><button class="textbtn" onClick={make.run}>Make a new key</button><button class="textbtn danger" onClick={off.run}>Turn off widget</button></div>
         </>}

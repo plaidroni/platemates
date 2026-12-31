@@ -10,6 +10,7 @@ import { CrewPage } from './crew.jsx';
 import { SettingsPage, YouPage } from './you.jsx';
 import { Join, SignIn, SignUp, Welcome } from './auth.jsx';
 import { Celebration } from './celebrate.jsx';
+import './live.js';
 
 const TABS = [['', 'Calendar', 'calendar'], ['crew', 'Crew', 'crew'], ['you', 'You', 'you']];
 function App() {

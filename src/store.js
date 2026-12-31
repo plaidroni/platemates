@@ -2,7 +2,7 @@
 // so logging never waits for the network.
 import { batch, computed, signal } from '@preact/signals';
 import { api, hasServer, setToken } from './api.js';
-import { buildHistory, hasLog, makeStats, plannedFocus, setCount, todayIn, weekStats, weekStreak, exerciseList } from '../shared/logic.js';
+import { applyHabit, buildHistory, hasLog, makeStats, plannedFocus, setCount, todayIn, weekStats, weekStreak, exerciseList } from '../shared/logic.js';
 
 const KEY = 'platemates';
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -11,7 +11,7 @@ const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch 
 const write = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
 const saved = read(KEY) || {};
-const guest = () => ({ name: '', color: 'red', units: /-(US|LR|MM)$/.test(navigator.language) ? 'lb' : 'kg', share: 'highlights', plan: null, since: localToday(), crew: null });
+const guest = () => ({ name: '', color: 'red', units: /-(US|LR|MM)$/.test(navigator.language) ? 'lb' : 'kg', share: 'highlights', plan: null, habits: null, since: localToday(), crew: null });
 
 export const today = signal(localToday());
 export const session = signal(saved.token || null);
@@ -20,6 +20,10 @@ export const days = signal(saved.days || {});
 export const crewData = signal(saved.crew || null);
 export const started = signal(!!saved.started || !!saved.token);
 export const widgetKey = signal(saved.widgetKey || null);
+export const habits = signal(saved.habits || {}); // { [date]: { creatine, water in ml } }
+let habitQueue = saved.habitQueue || []; // check-offs the server has not confirmed
+export const hooks = { ops: null, fast: () => false }; // filled in by live.js
+export const cursor = () => Object.values(days.value).reduce((n, d) => Math.max(n, d?.opSeq || 0), 0);
 export const syncState = signal('idle'); // idle | saving | offline
 let dirty = new Set(saved.dirty || []), lastSync = saved.lastSync || 0, seenAt = saved.seenAt || 0;
 setToken(session.value);
@@ -37,7 +41,7 @@ const persist = () => {
 };
 export const flush = () => {
   clearTimeout(timer);
-  const ok = write(KEY, { token: session.value, me: me.value, days: days.value, crew: crewData.value, dirty: [...dirty], lastSync, started: started.value, widgetKey: widgetKey.value, seenAt });
+  const ok = write(KEY, { token: session.value, me: me.value, days: days.value, crew: crewData.value, dirty: [...dirty], lastSync, started: started.value, widgetKey: widgetKey.value, seenAt, habits: habits.value, habitQueue });
   if (!ok) toast('This device is out of storage, so new logs may not be kept offline.');
 };
 addEventListener('pagehide', flush);
@@ -58,7 +62,7 @@ export const blankDay = (date) => {
   const d = days.value[date];
   if (d && !d.deleted) return d.ex?.length || !d.focus ? d : { ...d, ex: exerciseList(d.focus, days.value, date) };
   const focus = plannedFocus(plan.value, date);
-  return { date, focus, done: false, ex: focus ? exerciseList(focus, days.value, date) : [] };
+  return { date, focus, done: false, ex: focus ? exerciseList(focus, days.value, date) : [], ...(d?.opSeq && { opSeq: d.opSeq }) };
 };
 export function saveDay(date, change) {
   const next = { ...blankDay(date), ...change, date, updated: Date.now() };
@@ -69,19 +73,41 @@ export function saveDay(date, change) {
   return next;
 }
 export function clearDay(date) {
-  days.value = { ...days.value, [date]: { date, ex: [], done: false, deleted: true, updated: Date.now() } };
+  days.value = { ...days.value, [date]: { date, ex: [], done: false, deleted: true, updated: Date.now(), ...(days.value[date]?.opSeq && { opSeq: days.value[date].opSeq }) } };
   dirty.add(date); persist(); schedulePush();
 }
 const patchLocal = (p) => { me.value = { ...me.value, ...p }; persist(); };
 
-/* ---------- sync ---------- */
-let pushTimer, busy = false;
-const schedulePush = () => { if (session.value) { clearTimeout(pushTimer); pushTimer = setTimeout(sync, 1200); } };
+/* ---------- habits ---------- */
+export function habitAct(a) {
+  const act = { ...a, id: Math.random().toString(36).slice(2, 12), date: today.value };
+  habits.value = { ...habits.value, [act.date]: applyHabit(habits.value[act.date] || {}, act) };
+  if (session.value) habitQueue.push(act);
+  persist(); schedulePush();
+}
+// What the server says, plus anything it has not heard about yet.
+function takeHabits(rows) {
+  const next = { ...habits.value };
+  for (const { date, creatine, water } of rows) next[date] = habitQueue.filter((a) => a.date === date).reduce(applyHabit, { creatine, water });
+  habits.value = next;
+}
+async function pushHabits() {
+  while (habitQueue.length) {
+    const acts = habitQueue.slice(0, 100), r = await api('POST', '/habits', { acts }), sent = new Set(acts.map((a) => a.id));
+    habitQueue = habitQueue.filter((a) => !sent.has(a.id)); takeHabits(r.rows);
+  }
+}
 
-export async function sync() {
-  if (!session.value || !hasServer || busy) return;
+/* ---------- sync ---------- */
+let pushTimer, busy = false, again = false;
+const schedulePush = () => { if (session.value) { clearTimeout(pushTimer); pushTimer = setTimeout(sync, hooks.fast() ? 150 : 1200, hooks.fast()); } };
+
+// quick: only send, used while training together
+export async function sync(quick = false) {
+  if (!session.value || !hasServer) return;
+  if (busy) { again = true; return; }
   busy = true; clearTimeout(pushTimer);
-  if (dirty.size) syncState.value = 'saving';
+  if (dirty.size || habitQueue.length) syncState.value = 'saving';
   try {
     while (dirty.size) {
       const dates = [...dirty].slice(0, 60), sent = dates.map((d) => days.value[d]).filter(Boolean);
@@ -89,7 +115,9 @@ export async function sync() {
       // keep anything that changed again while we were sending
       for (const d of dates) if (!days.value[d] || sent.find((s) => s.date === d)?.updated === days.value[d].updated) dirty.delete(d);
     }
-    const r = await api('GET', `/sync?since=${lastSync}`);
+    await pushHabits();
+    if (quick === true) { syncState.value = 'idle'; return; }
+    const r = await api('GET', `/sync?since=${lastSync}&cur=${cursor()}`);
     batch(() => {
       const next = { ...days.value }; let changed = false;
       for (const d of r.days) if (!dirty.has(d.date) && (d.updated || 0) > (next[d.date]?.updated || 0)) { next[d.date] = d; changed = true; }
@@ -97,11 +125,12 @@ export async function sync() {
       const since = [me.value.since, r.me.since, ...Object.keys(next).filter((d) => hasLog(next[d]))].sort()[0];
       me.value = { ...r.me, since };
     });
+    takeHabits(r.habits); hooks.ops?.(r.ops);
     lastSync = r.now; syncState.value = 'idle';
   } catch (e) {
     if (e.status === 401) { signOutLocal(true); toast('You were signed out. Sign in again to keep syncing.'); }
     syncState.value = 'offline';
-  } finally { busy = false; persist(); }
+  } finally { busy = false; persist(); if (again) { again = false; schedulePush(); } }
   loadCrew();
 }
 export async function loadCrew() {
@@ -131,19 +160,22 @@ export function signedIn(r) {
     session.value = r.token; setToken(r.token);
     me.value = { ...r.me, since }; started.value = true;
   });
-  if (wasGuest) for (const d of Object.keys(days.value)) dirty.add(d);
+  if (wasGuest) {
+    for (const d of Object.keys(days.value)) dirty.add(d);
+    habitQueue = Object.entries(habits.value).flatMap(([date, h]) => [h.creatine && { k: 'creatine', on: true, date }, h.water && { k: 'water', set: h.water, date }]).filter(Boolean).map((a) => ({ ...a, id: Math.random().toString(36).slice(2, 12) }));
+  }
   lastSync = 0; flush(); sync();
 }
 export function signOutLocal(keep = false) {
   batch(() => {
     session.value = null; setToken(null); crewData.value = null; widgetKey.value = null; lastSync = 0;
-    if (!keep) { days.value = {}; me.value = guest(); started.value = false; dirty = new Set(); }
+    if (!keep) { days.value = {}; habits.value = {}; habitQueue = []; me.value = guest(); started.value = false; dirty = new Set(); }
   });
   flush();
 }
 export async function signOut() {
-  if (dirty.size) await sync();
-  if (dirty.size) throw new Error('Some workouts are not saved to your account yet. Connect to the internet, then sign out.');
+  if (dirty.size || habitQueue.length) await sync();
+  if (dirty.size || habitQueue.length) throw new Error('Some workouts are not saved to your account yet. Connect to the internet, then sign out.');
   await api('POST', '/auth/logout').catch(() => {});
   signOutLocal();
 }
@@ -160,7 +192,7 @@ export const setWidgetKey = (k) => { widgetKey.value = k; persist(); };
 /* ---------- staying fresh ---------- */
 const wake = () => { today.value = localToday(); sync(); };
 document.addEventListener('visibilitychange', () => { document.hidden ? flush() : wake(); });
-addEventListener('online', sync);
+addEventListener('online', () => sync());
 setInterval(() => { if (!document.hidden) { today.value = localToday(); if (me.value.crew) loadCrew(); } }, 45000);
 if (session.value) { sync(); api('PATCH', '/me', { tz }).catch(() => {}); }
 
