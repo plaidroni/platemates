@@ -1,6 +1,7 @@
 // Pure training logic shared by the app, the server and the tests.
 // Weights are stored in kg. Dates are local 'YYYY-MM-DD' strings.
 import { DEFAULT_WEEK, FOCUS, GEAR, exInfo, readVariant } from './catalog.js';
+import { isHold, midName, SKILLS, skillOf, skillSession, standardText } from './skills.js';
 
 /* ---------- dates ---------- */
 const DAY = 864e5;
@@ -119,7 +120,14 @@ export const suggest = (entry, history, date, u) => {
     const r = Math.min(info.hi * 2, Math.round((last.best.r || info.lo) + 1));
     return { ...base, sets: 1, w: 0, r, why: `You did ${recap} last time. One more minute today.`, move: 'up' };
   }
+  // skill steps move on to a harder movement, they do not get heavier or longer for ever
+  const step = info.plain && skillOf(entry.id);
+  if (step && sets.filter((s) => s.r >= step.r).length >= step.sets) {
+    const next = step.to.map(midName), r = Math.max(step.r, isHold(step.id) ? step.r : Math.min(...sets.map((s) => s.r)));
+    return { ...base, sets: step.sets, w: 0, r, why: `You did ${recap} last time, which meets the standard of ${standardText(step)}.${next.length ? ` It leads to ${next.join(' and ')}.` : ' That is the top of this branch.'}`, move: 'up' };
+  }
   if (info.kind === 'time') {
+    if (last.best.r < 20) return { ...base, sets: target, w: 0, r: last.best.r + 2, why: `You held ${recap} last time. Add 2 seconds.`, move: 'up' };
     return { ...base, sets: target, w: 0, r: last.best.r + 5, why: `You held ${recap} last time. Add 5 seconds.`, move: 'up' };
   }
   const minR = Math.min(...sets.map((s) => s.r));
@@ -177,6 +185,12 @@ export const targetText = (info, s, u) => {
 
 // The exercise list for a day: what you did last time you trained this, or the starter template.
 export const exerciseList = (focus, days, date) => {
+  if (focus === 'calisthenics') {
+    // the next steps on the skill tree, plus anything else you did last time
+    const past = Object.fromEntries(Object.entries(days).filter(([d]) => d < date)), steps = skillSession(past).map((id) => ({ id, sets: [] }));
+    const before = Object.keys(past).sort().reverse().find((d) => past[d]?.focus === focus && !past[d].deleted && past[d].ex?.some((e) => e.sets?.length));
+    return [...steps, ...(before ? past[before].ex.filter((e) => e.sets?.length && !SKILLS[readVariant(e.id).base]).map(({ id, name, kind, gear }) => ({ id, ...(name && { name }), ...(kind && { kind }), ...(gear && { gear }), sets: [] })) : [])];
+  }
   const prev = Object.keys(days).filter((d) => d < date).sort().reverse()
     .find((d) => days[d]?.focus === focus && !days[d].deleted && (days[d].ex || []).some((e) => e.sets?.length));
   if (prev) return days[prev].ex.filter((e) => e.sets?.length).map(({ id, name, kind, gear }) => ({ id, ...(name && { name }), ...(kind && { kind }), ...(gear && { gear }), sets: [] }));
@@ -247,6 +261,7 @@ export const badgeInfo = (id, u = 'lb') => {
   if (k === 'streak') return { id, big: a, title: `${a} weeks in a row`, text: 'Every planned workout, every week.' };
   if (k === 'week') return { id, big: '✓', title: 'Week complete', text: 'You did every workout you planned.' };
   if (k === 'load') { const l = LOADS.find((x) => String(x[0]) === a); return { id, private: true, big: fmtShort(toUnit(+a, u)), title: `${fmtShort(toUnit(+a, u))} ${u} lifted`, text: `All together, that weighs about as much as ${l?.[1] || 'a lot of plates'}.` }; }
+  if (k === 'skill') return { id, big: '★', title: `${exInfo({ id: a }).name} unlocked`, text: 'You met the standard. On to the next step.' };
   if (k === 'club') return { id, private: true, big: b, title: `${b} ${c} ${exInfo({ id: a }).name.toLowerCase()}`, text: 'A new number on the bar.' };
   return { id, big: '★', title: 'Milestone', text: '' };
 };
@@ -347,7 +362,7 @@ export const cleanDay = (d, date) => {
     start: num(d.start, 0, 4e12), end: num(d.end, 0, 4e12), at: num(d.at, 0, 4e12),
     feel: num(d.feel, 1, 4), bw: num(d.bw, 20, 400), note: str(d.note, 1000), quick: d.quick === true || undefined,
     prs: (Array.isArray(d.prs) ? d.prs : []).slice(0, 30).map((p) => drop({ id: str(p?.id, 120), name: str(p?.name, 120), kind: KINDS.includes(p?.kind) ? p.kind : 'weight', w: num(p?.w, 0, 1000) ?? 0, r: num(p?.r, 0, 36000) ?? 0, gain: num(p?.gain, 1, 999) ?? 1 })),
-    badges: (Array.isArray(d.badges) ? d.badges : []).map((b) => str(b, 60)).filter((b) => /^(count|streak|week|load|club):[\w:.-]+$/.test(b || '')).slice(0, 10),
+    badges: (Array.isArray(d.badges) ? d.badges : []).map((b) => str(b, 60)).filter((b) => /^(count|streak|week|load|club|skill):[\w:.-]+$/.test(b || '')).slice(0, 10),
     deleted: d.deleted === true || undefined, opSeq: num(d.opSeq, 0, 1e15), updated: num(d.updated, 0, 4e12) ?? 0,
   });
 };

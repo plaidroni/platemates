@@ -5,9 +5,11 @@ import { signal } from '@preact/signals';
 import { exInfo } from '../shared/catalog.js';
 import { buildHistory, isBar, isRepeat, newBadges, recordFor, recordsFor, setCount, suggest, workSets } from '../shared/logic.js';
 import { blankDay, celebration, days, me, plan, saveDay, today, toast, units } from './store.js';
+import { SKILLS, skillName, skillOf, skillStates } from '../shared/skills.js';
 import { burst, buzz } from './confetti.js';
 
 export const rest = signal(null); // { end, total }
+export const openNext = signal(null); // exercise to open when the workout screen appears
 export const setId = () => Math.random().toString(36).slice(2, 10);
 
 let lock = null;
@@ -34,11 +36,17 @@ export function logSet(date, item, set, { el, by, extra = {} } = {}) {
   const club = newBadges({ ...days.value, [date]: { ...day, ex } }, date, plan.value, me.value.since, now, u).filter((b) => b.startsWith('club'));
   const known = day.badges || [], num = (b) => Number(b.split(':')[2]), family = (b) => b.split(':').slice(0, 2).join(':');
   const fresh = club.filter((b) => !known.includes(b) && num(b) > Math.max(0, ...known.filter((k) => family(k) === family(b)).map(num)));
-  commit(date, ex, { ...(club.length && { badges: [...known.filter((k) => !fresh.length || k.split(':')[1] !== e.id), ...fresh] }), ...extra });
+  // the skill tree: did this set finish a step, and what does it open?
+  const step = set.t !== 'warmup' && skillOf(e.id), was = step && skillStates(days.value), is = step && skillStates({ ...days.value, [date]: { ...day, date, deleted: undefined, ex } });
+  const learned = step && is[step.id].own && was[step.id].state !== 'done' && `skill:${step.id}`;
+  const badges = club.length ? [...known.filter((k) => !fresh.length || k.split(':')[1] !== e.id), ...fresh] : known;
+  commit(date, ex, { ...((club.length || learned) && { badges: [...badges, ...(learned && !badges.includes(learned) ? [learned] : [])].slice(-10) }), ...extra });
 
   buzz(); if (date === now) keepAwake();
   if (by) toast(`${by.name} logged a set of ${name} for you.`);
-  if (fresh.length && history[e.id]?.length) celebration.value = { kind: 'badge', badge: fresh[0] };
+  if (learned) celebration.value = { kind: 'badge', badge: learned, opened: Object.keys(SKILLS).filter((k) => is[k].state === 'open' && was[k].state === 'locked') };
+  else if (step && is[step.id].state !== 'done' && is[step.id].hits > was[step.id].hits) { burst(el, 30); toast(`${skillName(step.id)}: standard met. Do it again on another day to unlock it.`, { star: true, ms: 6000 }); }
+  else if (fresh.length && history[e.id]?.length) celebration.value = { kind: 'badge', badge: fresh[0] };
   else if (rec && !before) { burst(el, 46); toast(`New best on ${name}, up ${rec.gain}%`, { star: true }); }
   if (ex.every((x) => workSets(x).length >= suggest(x, history, date, u).sets)) rest.value = null;
   else if (date === now && !day.done && set.t !== 'warmup') { const total = isBar(exInfo(e).eq) ? 150 : 90; rest.value = { end: Date.now() + total * 1000, total }; }

@@ -5,6 +5,7 @@ import { celebration, days, me, plan, units } from './store.js';
 import { back, colorOf, Icon, Plate, Star, WeekBar } from './ui.jsx';
 import { barSlots } from './calendar.jsx';
 import { DayExtras } from './day.jsx';
+import { BRANCHES, SKILLS, skillName, standardText } from '../shared/skills.js';
 import { burst, buzz, rain } from './confetti.js';
 
 const CHEERS = ['Nice work.', 'That one counts.', 'Showed up and did it.', 'Another plate on the bar.', 'Future you says thanks.'];
@@ -25,7 +26,7 @@ function Stage({ c }) {
   }, []);
 
   const day = c.date && days.value[c.date], f = day && FOCUS[day.focus], info = top && badgeInfo(top, u);
-  const color = day ? colorOf(day.focus) : 'red';
+  const skill = c.badge?.startsWith('skill:') && SKILLS[c.badge.slice(6)], color = skill ? BRANCHES[skill.branch].color : day ? colorOf(day.focus) : 'red';
   const vol = day ? volume(day) : 0, sets = day ? setCount(day) : 0, w = c.date && weekStats(days.value, plan.value, me.value.since, c.date);
   const mins = day?.start && day?.end ? Math.round((day.end - day.start) / 6e4) : 0;
   const facts = [sets > 0 && [sets, sets === 1 ? 'set' : 'sets'], vol > 0 && [fmtShort(toUnit(vol, u)), `${u} lifted`], mins >= 5 && [mins, 'minutes']].filter(Boolean);
@@ -34,8 +35,9 @@ function Stage({ c }) {
     <dialog ref={ref} class={`party c-${color}`} aria-label={headline} onClose={close}>
       <div class="party-in">
         <div class="drop"><Plate color={color} size={168}><strong class={String(info?.big || '').length > 3 ? 'long' : ''}>{info ? info.big : c.prs?.length ? <Star size={44} /> : <Icon name="check" size={48} />}</strong></Plate></div>
-        <h1>{headline}</h1>
+        <h1>{headline.replaceAll('-', '-\u2060')}</h1>
         <p class="lead">{info ? info.text : c.prs?.length ? `${c.prs[0].name}, up ${c.prs[0].gain}%.` : CHEERS[Number(c.date.slice(8)) % CHEERS.length]}</p>
+        {skill && c.opened?.length > 0 && <div class="opened"><h2>Now open</h2><ul>{c.opened.map((id) => <li key={id}><Plate color={BRANCHES[SKILLS[id].branch].color} size={44} state="todo" /><span><strong>{skillName(id)}</strong><small>{standardText(SKILLS[id])}</small></span></li>)}</ul></div>}
         {c.kind === 'finish' && (
           <>
             {(badges.length > 1 || (info && c.prs?.length > 0) || c.prs?.length > 1) && <ul class="wins">
@@ -47,10 +49,10 @@ function Stage({ c }) {
             <DayExtras date={c.date} />
           </>
         )}
-        <button class="btn main" autofocus onClick={close}>{c.kind === 'finish' ? 'Done' : 'Keep lifting'}</button>
+        <button class="btn main" autofocus onClick={close}>{c.kind === 'finish' ? 'Done' : 'Keep going'}</button>
       </div>
     </dialog>
   );
 }
 // Rarer moments win the big plate.
-const weight = (b) => { const [k, a, n] = b.split(':'); return k === 'club' ? 500 + Number(n) : k === 'streak' ? 300 + Number(a) * 10 : k === 'count' ? (a === '1' ? 2000 : 100 + Number(a)) : k === 'load' ? 200 + Number(a) / 1e4 : 50; };
+const weight = (b) => { const [k, a, n] = b.split(':'); return k === 'skill' ? 700 : k === 'club' ? 500 + Number(n) : k === 'streak' ? 300 + Number(a) * 10 : k === 'count' ? (a === '1' ? 2000 : 100 + Number(a)) : k === 'load' ? 200 + Number(a) / 1e4 : 50; };

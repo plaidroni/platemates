@@ -5,7 +5,7 @@ import {
   plannedFocus, recordFor, setCount, suggest, targetText, toUnit, volume, weekStats, workSets,
 } from '../shared/logic.js';
 import { blankDay, celebration, clearDay, crewData, crews, crewTab, days, loadCrew, me, plan, saveDay, session, today, units } from './store.js';
-import { commit, letSleep, logSet, rest } from './log.js';
+import { commit, letSleep, logSet, openNext, rest } from './log.js';
 import { leaveLive, live, liveTab, mates, nameList, nameOf, newSet, openSessions, progressOf, sendOp, startLive, tipOf, viewOf, wrapUp } from './live.js';
 import { Avatar, back, BarEnd, Choice, colorOf, Err, go, Icon, niceDate, Plate, Sheet, Star, Stepper, useAction } from './ui.jsx';
 import { ExercisePicker, OptionsSheet } from './picker.jsx';
@@ -36,9 +36,9 @@ function Day({ date }) {
   const day = blankDay(date), u = units.value, f = FOCUS[day.focus], now = today.value, future = date > now;
   const history = useMemo(() => buildHistory(days.value, date), [days.value, date]);
   const firstOpen = () => day.ex.find((e) => workSets(e).length < suggest(e, history, date, u).sets)?.id ?? null;
-  const [openId, setOpen] = useState(() => (day.done || future ? null : firstOpen()));
+  const [openId, setOpen] = useState(() => { const want = openNext.peek(); return want && day.ex.some((e) => e.id === want) ? want : day.done || future ? null : firstOpen(); });
   const [sheet, setSheet] = useState(null);
-  useEffect(() => { if (future || date !== now) rest.value = null; if (crews.value.length && date === now) loadCrew(); return letSleep; }, []);
+  useEffect(() => { openNext.value = null; if (future || date !== now) rest.value = null; if (crews.value.length && date === now) loadCrew(); return letSleep; }, []);
 
   const save = (ex, extra) => commit(date, ex, extra);
   const change = (id, patch) => day.ex.map((e) => (e.id === id ? { ...e, ...patch } : e));
@@ -187,12 +187,12 @@ function Composer({ info, u, tip, last, editing, index, mate, onLog, onSave, onD
       <div class="dials">
         {(kind === 'weight' || (kind === 'body' && showAdded)) && <Stepper label={kind === 'body' ? `Added ${u}` : 'Weight'} suffix={kind === 'body' ? `${u} added` : u} value={w} onChange={setW} step={u === 'lb' ? 5 : info.eq === 'dumbbell' ? 1 : info.eq === 'kettlebell' ? 2 : 2.5} decimal />}
         {(kind === 'weight' || kind === 'body') && !lr && <Stepper label="Reps" suffix={`reps${each}`} value={r} onChange={setR} max={500} />}
-        {kind === 'time' && !lr && <Stepper label="Seconds" suffix={`seconds${each}`} value={r} onChange={setR} step={5} max={7200} />}
+        {kind === 'time' && !lr && <Stepper label="Seconds" suffix={`seconds${each}`} value={r} onChange={setR} step={r < 20 ? 1 : 5} max={7200} />}
         {lr && ['Left', 'Right'].map((side, i) => <Stepper key={side} label={side} suffix={kind === 'time' ? `seconds ${side.toLowerCase()}` : `reps ${side.toLowerCase()}`} value={lr[i]} onChange={(n) => setLr((x) => x.map((v, j) => (j === i ? n : v)))} step={kind === 'time' ? 5 : 1} max={7200} />)}
         {kind === 'cardio' && <><Stepper label="Minutes" value={r} onChange={setR} max={600} /><Stepper label={u === 'lb' ? 'Miles' : 'Kilometers'} value={d} onChange={setD} step={0.25} decimal max={500} /></>}
       </div>
       {info.uni && kind !== 'cardio' && <button type="button" class="textbtn" onClick={() => (lr ? (setR(Math.min(...lr) || r), setLr(null)) : setLr([r, r]))}>{lr ? 'Same on both sides' : 'Left and right were different'}</button>}
-      {kind === 'body' && !showAdded && !['band', 'machine'].includes(info.eq) && <button type="button" class="textbtn" onClick={() => setAdded(true)}><Icon name="plus" size={18} />Add weight</button>}
+      {kind === 'body' && !showAdded && !info.plain && !['band', 'machine'].includes(info.eq) && <button type="button" class="textbtn" onClick={() => setAdded(true)}><Icon name="plus" size={18} />Add weight</button>}
       {kind !== 'cardio' && (
         <div class="extras">
           <Choice label="Set type" value={type} onChange={(t) => { setType(t); if (!editing && kind === 'weight' && t === 'warmup') { const half = toUnit(tip.w, u) / 2, step = u === 'lb' ? 5 : 2.5; setW(Math.max(isBar(info.eq) ? barWeight(info.eq, u) : step, Math.round(half / step) * step)); setR(10); } }} options={[['work', 'Working'], ['warmup', 'Warm-up'], ['drop', 'Drop'], ['fail', 'Failure']]} />

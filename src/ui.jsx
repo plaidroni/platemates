@@ -7,11 +7,11 @@ const parseRoute = () => location.hash.replace(/^#\/?/, '').split('/').map(decod
 export const route = signal(parseRoute());
 let depth = 0;
 addEventListener('hashchange', () => {
-  const next = parseRoute();
+  const next = parseRoute(), was = route.value[0];
   const apply = () => { route.value = next; };
-  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && innerWidth < 960) { const t = document.startViewTransition(() => { apply(); return new Promise((r) => setTimeout(r)); }); t.ready.catch(() => {}); t.finished.catch(() => {}); }
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && innerWidth < 960 && was !== next[0]) { const t = document.startViewTransition(() => { apply(); return new Promise((r) => setTimeout(r)); }); t.ready.catch(() => {}); t.finished.catch(() => {}); }
   else apply();
-  scrollTo(0, 0);
+  if (!(was === 'skills' && next[0] === 'skills')) scrollTo(0, 0);
 });
 export const go = (path) => { depth++; location.hash = `/${path}`; };
 export const back = (fallback = '') => { if (depth > 0) { depth--; history.back(); } else location.replace(`#/${fallback}`); };
@@ -27,6 +27,8 @@ const P = {
   gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" /></>,
   bell: <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4" />,
   share: <path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 13v6.5h14V13" />,
+  skills: <><circle cx="12" cy="4.8" r="2.6" /><circle cx="5.5" cy="18.5" r="2.6" /><circle cx="18.5" cy="18.5" r="2.6" /><path d="M12 7.500v3.500M5.5 15.800c0-3 2.500-4.8 6.500-4.800s6.5 1.8 6.5 4.8" /></>,
+  lock: <><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   sliders: <><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" /></>,
   swap: <path d="M4 8h14l-4-4M20 16H6l4 4" />, trash: <path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" />,
 };

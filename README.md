@@ -3,7 +3,8 @@
 A workout calendar you fill in with friends. Every planned workout is a plate, every week is a barbell.
 
 - **Calendar first.** Monday legs, Tuesday chest and triceps, Wednesday back and biceps, Thursday legs and arms. Change it any time in Settings.
-- **315 exercises, and every way to do them.** Search by muscle or equipment, then set one side at a time, other equipment, grip, position, style and gear. Each variation keeps its own history and targets.
+- **Calisthenics skill tree.** 84 steps in eight branches, from wall push-ups to the planche. Steps unlock from the sets you log.
+- **368 exercises, and every way to do them.** Search by muscle or equipment, then set one side at a time, other equipment, grip, position, style and gear. Each variation keeps its own history and targets.
 - **Fast logging.** Weight, reps, sets, warm-ups, drop sets, reps in reserve, notes, bodyweight and time. Works offline and syncs later.
 - **Suggestions.** Each exercise opens with a target worked out from your last sessions: add weight, add a rep, repeat, or ease off.
 - **Celebrations.** New bests, milestones, full weeks and streaks.

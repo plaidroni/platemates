@@ -9,7 +9,7 @@ const REGION = { quads: 'lower', hamstrings: 'lower', glutes: 'lower', calves: '
 export const GROUPS = { chest: 'Chest', back: 'Back', shoulders: 'Shoulders', biceps: 'Biceps', triceps: 'Triceps', forearms: 'Forearms', quads: 'Quads', hamstrings: 'Hamstrings', glutes: 'Glutes', calves: 'Calves', core: 'Core', 'full body': 'Full body', cardio: 'Cardio', mobility: 'Mobility' };
 export const EQUIPMENT = { barbell: 'Barbell', dumbbell: 'Dumbbell', kettlebell: 'Kettlebell', cable: 'Cable', machine: 'Machine', smith: 'Smith machine', ez: 'EZ bar', trap: 'Trap bar', landmine: 'Landmine', plate: 'Weight plate', band: 'Band', body: 'Bodyweight' };
 
-// name | search words | equipment | sets | low reps | high reps | start kg | flags (u = one side, b = bodyweight, t = timed)
+// name | search words | equipment | sets | low reps | high reps | start kg | flags (u = one side, b = bodyweight, t = timed, s = a skill step, never loaded)
 const LIST = {
   quads: `
     Back squat|legs glutes|barbell|4|6|8|20
@@ -48,7 +48,12 @@ const LIST = {
     Jump squat|legs plyometric|body|3|6|10||b
     Box jump|legs plyometric|body|3|4|6||b
     Wall sit|legs isometric|body|3|30|60||t
-    Sled push|legs conditioning prowler|machine|4|20|30||t`,
+    Sled push|legs conditioning prowler|machine|4|20|30||t
+    Cossack squat|legs adductors mobility unilateral|body|3|5|8||ubs
+    Bodyweight split squat|legs glutes unilateral|body|3|8|12||ubs
+    Bodyweight Bulgarian split squat|legs glutes unilateral rear foot elevated|body|3|6|10||ubs
+    Box pistol squat|legs unilateral assisted|body|3|4|8||ubs
+    Beginner shrimp squat|legs unilateral|body|3|4|8||ubs`,
   hamstrings: `
     Deadlift|glutes back legs conventional|barbell|3|4|6|40
     Sumo deadlift|glutes legs|barbell|3|4|6|40
@@ -69,7 +74,8 @@ const LIST = {
     Swiss ball leg curl|legs stability|body|3|10|15||b
     Slider leg curl|legs|body|3|8|12||b
     Cable pull-through|glutes legs|cable|3|12|15|15
-    Kettlebell swing|glutes legs conditioning|kettlebell|4|12|20|12`,
+    Kettlebell swing|glutes legs conditioning|kettlebell|4|12|20|12
+    Negative Nordic curl|legs eccentric|body|3|3|5||bs`,
   glutes: `
     Hip thrust|legs|barbell|3|8|12|30
     Single-leg hip thrust|legs unilateral|body|3|8|12||ub
@@ -87,7 +93,8 @@ const LIST = {
     Frog pump|legs|body|3|15|30||b
     Back extension|hamstrings legs lower back hyperextension|body|3|10|15||b
     Reverse hyperextension|hamstrings legs lower back|machine|3|10|15|20
-    Curtsy lunge|legs unilateral|dumbbell|3|8|12|7.5|u`,
+    Curtsy lunge|legs unilateral|dumbbell|3|8|12|7.5|u
+    Single-leg glute bridge|legs hamstrings unilateral|body|3|8|12||ubs`,
   calves: `
     Calf raise|legs|machine|4|12|15|30
     Seated calf raise|legs soleus|machine|3|12|15|20
@@ -133,7 +140,18 @@ const LIST = {
     Ring dip|triceps push|body|3|5|10||b
     Assisted dip|triceps push|machine|3|6|12||b
     Dumbbell pullover|back lats|dumbbell|3|10|12|12
-    Svend press|squeeze|plate|3|12|15|5`,
+    Svend press|squeeze|plate|3|12|15|5
+    Wall push-up|triceps push|body|3|8|15||bs
+    Knee push-up|triceps push|body|3|6|12||bs
+    Clap push-up|triceps push explosive plyometric|body|3|3|6||bs
+    Pseudo planche push-up|triceps push shoulders lean|body|3|4|8||bs
+    Incline one-arm push-up|triceps push unilateral|body|3|3|6||ubs
+    One-arm push-up|triceps push unilateral|body|3|1|3||ubs
+    Support hold|triceps push parallel bars|body|3|15|30||ts
+    Negative dip|triceps push eccentric|body|3|3|5||bs
+    Straight bar dip|triceps push muscle-up|body|3|3|6||bs
+    Ring support hold|triceps push|body|3|10|20||ts
+    Rings turned out dip|triceps push rto|body|3|2|5||bs`,
   back: `
     Pull-up|lats biceps pull|body|3|5|10||b
     Chin-up|biceps lats pull|body|3|5|10||b
@@ -169,7 +187,23 @@ const LIST = {
     Renegade row|pull core unilateral|dumbbell|3|6|10|7.5|u
     Shrug|traps|dumbbell|3|10|15|20
     Barbell shrug|traps|barbell|3|10|15|40
-    Superman|lower back|body|3|10|15||b`,
+    Superman|lower back|body|3|10|15||b
+    Negative pull-up|lats biceps pull eccentric|body|3|3|5||bs
+    Chest-to-bar pull-up|lats biceps pull explosive|body|3|2|5||bs
+    L-sit pull-up|lats biceps pull core|body|3|2|5||bs
+    One-arm chin-up negative|lats biceps pull unilateral eccentric|body|3|1|3||ubs
+    One-arm chin-up|lats biceps pull unilateral pull-up|body|1|1|1||ubs
+    Skin the cat|lats shoulders rings|body|3|2|5||bs
+    German hang|shoulders stretch rings|body|3|10|20||ts
+    Tuck front lever|lats core isometric|body|3|8|20||ts
+    Advanced tuck front lever|lats core isometric|body|3|5|12||ts
+    One-leg front lever|lats core isometric unilateral|body|3|4|10||uts
+    Straddle front lever|lats core isometric|body|3|3|8||ts
+    Front lever|lats core isometric|body|3|2|5||ts
+    Tuck back lever|shoulders biceps isometric|body|3|6|15||ts
+    Advanced tuck back lever|shoulders biceps isometric|body|3|5|12||ts
+    Straddle back lever|shoulders biceps isometric|body|3|4|10||ts
+    Back lever|shoulders biceps isometric|body|3|3|8||ts`,
   shoulders: `
     Overhead press|push military ohp|barbell|4|5|8|20
     Seated overhead press|push|barbell|3|6|10|20
@@ -202,7 +236,21 @@ const LIST = {
     Y-raise|rear delts traps|dumbbell|3|10|15|2.5
     Cable external rotation|rotator cuff unilateral|cable|3|12|15|2.5|u
     Cable internal rotation|rotator cuff unilateral|cable|3|12|15|5|u
-    Cuban press|rotator cuff|dumbbell|3|10|12|4`,
+    Cuban press|rotator cuff|dumbbell|3|10|12|4
+    Box pike hold|push handstand balance|body|3|15|30||ts
+    Elevated pike push-up|push handstand|body|3|4|8||bs
+    Wall handstand|push balance chest to wall|body|3|15|30||ts
+    Handstand shoulder tap|push balance wall unilateral|body|3|4|8||ubs
+    Negative handstand push-up|push eccentric wall|body|3|2|4||bs
+    Wall handstand push-up|push hspu|body|3|2|5||bs
+    Freestanding handstand|push balance|body|3|5|20||ts
+    Freestanding handstand push-up|push balance hspu|body|2|1|2||bs
+    Frog stand|push balance crow|body|3|10|20||ts
+    Planche lean|push isometric|body|3|15|30||ts
+    Tuck planche|push isometric|body|3|5|15||ts
+    Advanced tuck planche|push isometric|body|3|4|10||ts
+    Straddle planche|push isometric|body|3|3|8||ts
+    Full planche|push isometric|body|3|1|3||ts`,
   biceps: `
     Barbell curl|arms|barbell|3|8|12|20
     EZ bar curl|arms|ez|3|8|12|15
@@ -279,7 +327,12 @@ const LIST = {
     Russian twist|abs obliques|plate|3|16|30|5
     Side bend|obliques unilateral|dumbbell|3|12|15|12|u
     Bicycle crunch|abs obliques|body|3|16|30||b
-    Mountain climber|abs conditioning|body|3|20|45||t`,
+    Mountain climber|abs conditioning|body|3|20|45||t
+    Foot-supported L-sit|abs isometric|body|3|10|20||ts
+    Tuck L-sit|abs isometric|body|3|8|20||ts
+    One-leg L-sit|abs isometric unilateral|body|3|6|15||uts
+    V-sit|abs isometric|body|3|3|8||ts
+    Dragon flag negative|abs eccentric|body|3|2|5||bs`,
   'full body': `
     Power clean|olympic legs back|barbell|4|2|4|20
     Hang clean|olympic legs back|barbell|4|2|4|20
@@ -320,7 +373,7 @@ const CARDIO = `Run|treadmill jog|20|30;Interval run|sprints hiit|10|20;Incline 
 
 const row = (group, line) => {
   const [name, words, eq, sets, lo, hi, start, flags = ''] = line.trim().split('|');
-  return { id: slug(name), name, region: REGION[group] || 'upper', group, muscles: `${group} ${words}`, eq, sets: +sets, lo: +lo, hi: +hi, kind: flags.includes('b') ? 'body' : flags.includes('t') ? 'time' : 'weight', start: start ? +start : null, uni: flags.includes('u') };
+  return { id: slug(name), name, region: REGION[group] || 'upper', group, muscles: `${group} ${words}`, eq, sets: +sets, lo: +lo, hi: +hi, kind: flags.includes('b') ? 'body' : flags.includes('t') ? 'time' : 'weight', start: start ? +start : null, uni: flags.includes('u'), ...(flags.includes('s') && { plain: true }) };
 };
 export const EXERCISES = [
   ...Object.entries(LIST).flatMap(([g, text]) => text.trim().split('\n').map((l) => row(g, l))),
@@ -381,6 +434,7 @@ export const FOCUS = {
   'arms':       { name: 'Arms', short: 'Arms', color: 'black', ex: ['barbell-curl', 'skull-crusher', 'hammer-curl', 'triceps-pushdown'] },
   'full':       { name: 'Full body', short: 'Full', color: 'green', ex: ['back-squat', 'bench-press', 'barbell-row', 'plank'] },
   'core':       { name: 'Core', short: 'Core', color: 'black', ex: ['plank', 'hanging-leg-raise', 'cable-crunch'] },
+  'calisthenics': { name: 'Calisthenics', short: 'Skills', color: 'black', ex: ['pull-up', 'push-up', 'bodyweight-squat', 'hollow-hold'] }, // the real list comes from the skill tree
   'cardio':     { name: 'Cardio', short: 'Cardio', color: 'black', ex: ['run'] },
 };
 export const isFocus = (f) => Object.hasOwn(FOCUS, f);

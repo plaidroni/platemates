@@ -7,14 +7,15 @@ import { Icon, route, Star } from './ui.jsx';
 import { Home, MyCalendar } from './calendar.jsx';
 import { DayPage } from './day.jsx';
 import { CrewPage } from './crew.jsx';
+import { SkillsPage } from './skills.jsx';
 import { SettingsPage, YouPage } from './you.jsx';
 import { Join, SignIn, SignUp, Welcome } from './auth.jsx';
 import { Celebration } from './celebrate.jsx';
 import './live.js';
 
-const TABS = [['', 'Calendar', 'calendar'], ['crew', 'Crew', 'crew'], ['you', 'You', 'you']];
+const TABS = [['', 'Calendar', 'calendar'], ['skills', 'Skills', 'skills'], ['crew', 'Crew', 'crew'], ['you', 'You', 'you']];
 function App() {
-  const [page = '', arg] = route.value;
+  const [page = '', arg, arg2] = route.value;
   let body = null;
   if (page === 'join' && hasServer) body = <Join code={arg} />;
   else if (!session.value && page === 'signup') body = <SignUp />;
@@ -23,8 +24,8 @@ function App() {
   else if (!started.value) { if (hasServer) body = <Welcome />; else begin(); }
   if (body) return <><div class="solo">{body}</div><Toasts /></>;
 
-  const tab = page === 'crew' ? 'crew' : ['you', 'settings'].includes(page) ? 'you' : '';
-  const side = page === 'day' ? <DayPage date={arg} /> : page === 'crew' ? <CrewPage id={arg} /> : page === 'you' ? <YouPage /> : page === 'settings' ? <SettingsPage /> : <Home />;
+  const tab = page === 'crew' || page === 'skills' ? page : ['you', 'settings'].includes(page) ? 'you' : '';
+  const side = page === 'day' ? <DayPage date={arg} /> : page === 'crew' ? <CrewPage id={arg} /> : page === 'skills' ? <SkillsPage branch={arg} focus={arg2} /> : page === 'you' ? <YouPage /> : page === 'settings' ? <SettingsPage /> : <Home />;
   const home = side.type === Home;
   return (
     <div class={`shell ${home ? 'is-home' : ''} ${page === 'day' ? 'is-day' : ''}`}>

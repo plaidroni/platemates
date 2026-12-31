@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../shared/logic.js';
+import * as S from '../shared/skills.js';
 import { FOCUS, EX, EXERCISES, EQUIPMENT, GROUPS, exInfo, readVariant, variantId } from '../shared/catalog.js';
 
 const T = '2026-12-31'; // a Thursday
@@ -46,6 +47,45 @@ test('one side at a time: volume counts both, targets use the weaker side', () =
   assert.deepEqual(L.cleanSet({ w: 10, r: 9, lr: [9, 9] }), { w: 10, r: 9 });
   assert.equal(L.fmtSet('weight', { w: 10, r: 8, lr: [10, 8] }, 'kg'), '10 × 10/8');
   assert.deepEqual(L.loadBar(L.fromUnit(75, 'lb'), 'lb', 'ez').plates, [25]);
+});
+test('skill tree: every step is real, reachable and consistent', () => {
+  const list = Object.values(S.SKILLS), at = new Set();
+  assert.ok(list.length >= 75, String(list.length));
+  for (const s of list) {
+    assert.ok(EX[s.id], s.id); assert.ok(s.cue && s.sets && s.r, s.id); assert.ok(['body', 'time'].includes(EX[s.id].kind), s.id);
+    for (const f of s.from) { assert.ok(S.SKILLS[f], `${s.id} needs ${f}`); if (S.SKILLS[f].branch === s.branch) assert.ok(S.SKILLS[f].row < s.row, `${s.id} above ${f}`); }
+    const k = `${s.branch} ${s.col},${s.row}`; assert.ok(!at.has(k), k); at.add(k);
+    if (EX[s.id].plain) assert.deepEqual([EX[s.id].sets, EX[s.id].hi], [s.sets, s.r], s.id);
+  }
+  // no loops, and everything can be reached from a step with no requirements
+  const seen = new Set(); for (let more = true; more;) { more = false; for (const s of list) if (!seen.has(s.id) && s.from.every((f) => seen.has(f))) { seen.add(s.id); more = true; } }
+  assert.equal(seen.size, list.length);
+});
+const did = (date, ...ex) => ({ [date]: { date, done: true, focus: 'calisthenics', ex: ex.map(([id, ...r]) => ({ id, sets: r.map((n) => ({ w: 0, r: n })) })) } });
+test('skill tree unlocks from the log', () => {
+  const st = (d) => S.skillStates(d);
+  assert.equal(st({})['wall-push-up'].state, 'open'); assert.equal(st({})['push-up'].state, 'locked');
+  let d = did('2026-12-01', ['wall-push-up', 15, 15, 14]);
+  assert.equal(st(d)['knee-push-up'].state, 'locked'); assert.ok(st(d)['wall-push-up'].near > 0.95);
+  d = did('2026-12-01', ['wall-push-up', 15, 15, 15]); assert.equal(st(d)['knee-push-up'].state, 'open');
+  // already strong: a harder step marks the ones below it
+  d = did('2026-12-01', ['push-up', 20, 15, 12]); assert.equal(st(d)['wall-push-up'].state, 'done'); assert.equal(st(d)['wall-push-up'].own, false); assert.equal(st(d)['diamond-push-up'].state, 'open'); assert.equal(st(d)['planche-lean'].state, 'open');
+  // advanced steps need two days, assisted reps never pass a step
+  d = did('2026-12-01', ['pull-up', 8, 8, 8]); assert.equal(st(d)['pull-up'].state, 'locked'); assert.equal(st(d)['pull-up'].hits, 1);
+  d = { ...d, ...did('2026-12-04', ['pull-up', 9, 8, 8]) }; assert.equal(st(d)['pull-up'].state, 'done'); assert.equal(st(d)['dead-hang'].state, 'done'); assert.equal(st(d)['archer-pull-up'].state, 'open');
+  assert.equal(st({ ...did('2026-12-01', ['pull-up~e-band', 9, 9, 9]), ...did('2026-12-02', ['pull-up~e-band', 9, 9, 9]) })['pull-up'].hits, 0);
+  // a muscle-up needs both the pull and the press
+  assert.equal(st(d)['muscle-up'].state, 'locked');
+  d = { ...d, ...did('2026-12-06', ['chest-to-bar-pull-up', 5, 5, 5]), ...did('2026-12-08', ['chest-to-bar-pull-up', 5, 5, 5]) }; assert.equal(st(d)['muscle-up'].state, 'locked');
+  d = { ...d, ...did('2026-12-10', ['straight-bar-dip', 6, 6, 6]), ...did('2026-12-12', ['straight-bar-dip', 6, 6, 6]) }; assert.equal(st(d)['muscle-up'].state, 'open');
+});
+test('skill targets move on instead of adding weight', () => {
+  const d = did('2026-12-24', ['knee-push-up', 12, 12, 12]), t = L.suggest({ id: 'knee-push-up' }, L.buildHistory(d), T, 'lb');
+  assert.equal(t.w, 0); assert.match(t.why, /leads to incline push-up/);
+  assert.deepEqual(L.exerciseList('calisthenics', {}, T).map((e) => e.id), ['dead-hang', 'wall-push-up', 'bodyweight-squat', 'dead-bug']);
+  const later = L.exerciseList('calisthenics', { ...d, ...did('2026-12-25', ['knee-push-up', 12, 12, 12], ['dumbbell-curl', 10]) }, T).map((e) => e.id);
+  assert.ok(later.includes('incline-push-up') || later.includes('bench-dip')); assert.ok(later.includes('dumbbell-curl')); assert.ok(!later.includes('knee-push-up'));
+  assert.equal(L.badgeInfo('skill:pistol-squat').title, 'Pistol squat unlocked');
 });
 test('units survive a round trip', () => {
   for (const lb of [45, 47.5, 132.5, 135, 225, 405]) assert.equal(L.toUnit(L.fromUnit(lb, 'lb'), 'lb'), lb);
