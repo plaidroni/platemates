@@ -28,7 +28,7 @@ export function CrewPage({ id }) {
   return person ? <Person p={person} /> : <Crew />;
 }
 const Empty = ({ title, text, children }) => (
-  <div class="page empty"><WeekBar big slots={['red', 'blue', 'yellow', 'green'].map((color) => ({ done: true, color }))} label="A loaded barbell" /><h1>{title}</h1><p>{text}</p>{children && <div class="stack">{children}</div>}</div>
+  <div class="page empty"><WeekBar big slots={['red', 'violet', 'yellow', 'green'].map((color) => ({ done: true, color }))} label="A loaded barbell" /><h1>{title}</h1><p>{text}</p>{children && <div class="stack">{children}</div>}</div>
 );
 
 function StartCrew() {

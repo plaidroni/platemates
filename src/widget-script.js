@@ -3,7 +3,7 @@ export const widgetScript = (url, key, appUrl) => `// Platemates widget. Your ke
 const API = ${JSON.stringify(`${url}/widget`)};
 const KEY = ${JSON.stringify(key)};
 const APP = ${JSON.stringify(appUrl)};
-const C = { red: "#D92D27", blue: "#1F5BD8", yellow: "#F5B80B", green: "#128750", violet: "#7A4BD6", black: "#39435E", steel: "#8693AB" };
+const C = { red: "#D92D27", blue: "#1F5BD8", yellow: "#F5B80B", green: "#128750", violet: "#7A4BD6", black: "#454440", steel: "#93928C" };
 const fm = FileManager.local(), cache = fm.joinPath(fm.cacheDirectory(), "platemates.json");
 const SELF = URLScheme.forRunningScript();
 
@@ -45,17 +45,17 @@ try {
   d = fm.fileExists(cache) ? JSON.parse(fm.readString(cache)) : { title: "Platemates", message: "Could not load. " + e.message, color: "steel", tasks: [], habits: [], week: { days: [], done: 0, goal: 0 }, progress: {} };
 }
 
-const ink = Color.dynamic(new Color("#131A2E"), new Color("#EEF2FA"));
-const soft = Color.dynamic(new Color("#56607A"), new Color("#A3AEC6"));
+const ink = Color.dynamic(new Color("#1A1918"), new Color("#F4F3F0"));
+const soft = Color.dynamic(new Color("#5E5D59"), new Color("#ACABA5"));
 const family = config.widgetFamily || "medium", small = family === "small", large = family === "large";
 const w = new ListWidget();
-w.backgroundColor = Color.dynamic(new Color("#FFFFFF"), new Color("#1D2539"));
+w.backgroundColor = Color.dynamic(new Color("#FFFFFF"), new Color("#232321"));
 w.url = small ? SELF : APP; w.setPadding(14, 14, 14, 14);
 const say = (s, t, size, color, bold) => { const x = s.addText(String(t)); x.font = bold ? Font.boldSystemFont(size) : Font.systemFont(size); x.textColor = color; x.lineLimit = 1; x.minimumScaleFactor = 0.7; return x; };
 const plate = (color, done) => {
   const c = new DrawContext(); c.size = new Size(60, 60); c.opaque = false; c.respectScreenScale = true;
   if (done) { c.setFillColor(new Color(C[color])); c.fillEllipse(new Rect(2, 2, 56, 56)); c.setFillColor(Color.white()); c.fillEllipse(new Rect(20, 20, 20, 20)); }
-  else { c.setStrokeColor(new Color(color ? C[color] : "#AEB8C8", color ? 1 : 0.5)); c.setLineWidth(color ? 7 : 4); const p = color ? 6 : 22; c.strokeEllipse(new Rect(p, p, 60 - 2 * p, 60 - 2 * p)); }
+  else { c.setStrokeColor(new Color(color ? C[color] : "#B3B2AD", color ? 1 : 0.5)); c.setLineWidth(color ? 7 : 4); const p = color ? 6 : 22; c.strokeEllipse(new Rect(p, p, 60 - 2 * p, 60 - 2 * p)); }
   return c.getImage();
 };
 const dot = (s, color, done, size) => { const m = s.addImage(plate(color, done)); m.imageSize = new Size(size, size); };

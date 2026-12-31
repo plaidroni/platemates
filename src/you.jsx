@@ -32,7 +32,7 @@ export function YouPage() {
       </section>
 
       <section><h2>Next up</h2>
-        <ul class="goals">{goals.map((g) => <li key={g.id}><Plate color="blue" size={48} state="part" progress={g.at / g.of} /><div><strong>{g.title}</strong><span class="quiet">{g.label}</span></div></li>)}</ul>
+        <ul class="goals">{goals.map((g) => <li key={g.id}><Plate color="green" size={48} state="part" progress={g.at / g.of} /><div><strong>{g.title}</strong><span class="quiet">{g.label}</span></div></li>)}</ul>
       </section>
       {got.length > 0 && <section><h2>Milestones</h2>
         <ul class="shelf">{got.map((b) => <li key={b.id}><Plate color={b.color} size={76}><strong class={String(b.big).length > 3 ? 'long' : ''}>{b.big}</strong></Plate><span>{b.title}</span><span class="quiet small">{niceDate(b.date, { month: 'short', day: 'numeric' })}</span></li>)}</ul>

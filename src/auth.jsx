@@ -5,7 +5,7 @@ import { api, deriveKey, hasServer } from './api.js';
 import { begin, days, me, session, setMe, signedIn, toast, today, tz, loadCrew } from './store.js';
 import { back, copy, Err, go, Icon, Plate, useAction, WeekBar } from './ui.jsx';
 
-const LOADED = ['red', 'blue', 'yellow', 'green'].map((color) => ({ done: true, color }));
+const LOADED = ['red', 'violet', 'yellow', 'green'].map((color) => ({ done: true, color }));
 // An invite survives the trip through sign-up.
 const pending = { get: () => { try { return sessionStorage.getItem('invite'); } catch { return null; } }, set: (v) => { try { v ? sessionStorage.setItem('invite', v) : sessionStorage.removeItem('invite'); } catch {} } };
 
