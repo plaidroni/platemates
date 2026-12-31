@@ -6,7 +6,7 @@ import {
 } from '../shared/logic.js';
 
 const SESSION_MS = 180 * 864e5;
-const CREW_MAX = 20;
+const CREW_MAX = 20, CREWS_MAX = 10;
 const LIVE_MAX = 8, LIVE_MS = 6 * 36e5; // a shared session lasts at most 6 hours
 const CORS = {
   'Access-Control-Allow-Origin': '*', // auth is a bearer token, never a cookie, so any origin is safe
@@ -49,13 +49,20 @@ async function limit(db, key, max, windowMs) {
 }
 
 /* ---------- shapes ---------- */
-const publicMe = (u, crew) => ({
-  id: u.id, username: u.username, name: u.name, color: u.color, units: u.units, share: u.share,
-  plan: parse(u.plan), since: u.since, widget: !!u.widget, widgetWrites: !!u.widget_rw, habits: parse(u.habits),
-  crew: crew ? { id: crew.id, name: crew.name, code: crew.code, owner: crew.owner_id === u.id, plan: parse(crew.plan) } : null,
-});
-const crewOf = (db, u) => (u.crew_id ? db.prepare('SELECT * FROM crews WHERE id = ?').bind(u.crew_id).first() : null);
-const planOf = (u, crew) => parse(u.plan) || parse(crew?.plan);
+// `crew` and `share` repeat the first crew for app versions from before there could be several.
+const publicMe = (u, crews) => {
+  const list = crews.map((c) => ({ id: c.id, name: c.name, code: c.code, owner: c.owner_id === u.id, plan: parse(c.plan), share: c.share }));
+  return {
+    id: u.id, username: u.username, name: u.name, color: u.color, units: u.units, plan: parse(u.plan), follow: u.follow || null, since: u.since,
+    widget: !!u.widget, widgetWrites: !!u.widget_rw, habits: parse(u.habits), crews: list, crew: list[0] || null, share: list[0]?.share || 'highlights',
+  };
+};
+const crewsOf = async (db, u) => (await db.prepare('SELECT c.*, m.share, m.joined FROM memberships m JOIN crews c ON c.id = m.crew_id WHERE m.user_id = ? ORDER BY m.joined, c.id').bind(u.id).all()).results;
+const planOf = (u, crews) => parse(u.plan) || parse((crews.find((c) => c.id === u.follow) || crews[0])?.plan);
+// The crew a request is about. Without an id it is the first one, as older app versions expect.
+const crewFor = async (db, u, id) => { const list = await crewsOf(db, u); return (id ? list.find((c) => c.id === id) : list[0]) || fail(404, 'You are not in that crew.'); };
+// Everyone who shares a crew with ?1, including ?1
+const MATES = 'SELECT b.user_id FROM memberships a JOIN memberships b ON b.crew_id = a.crew_id WHERE a.user_id = ?1';
 
 async function startSession(db, userId) {
   const token = random(32);
@@ -69,36 +76,40 @@ const plainCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 async function joinCrew(db, user, raw) {
   const crew = await db.prepare('SELECT * FROM crews WHERE code = ?').bind(plainCode(raw)).first();
   if (!crew) fail(404, 'That invite link no longer works. Ask your friend for a new one.');
-  if (user.crew_id === crew.id) return crew;
-  const { n } = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE crew_id = ?').bind(crew.id).first();
+  const mine = await crewsOf(db, user);
+  if (mine.some((c) => c.id === crew.id)) return crew;
+  const { n } = await db.prepare('SELECT COUNT(*) AS n FROM memberships WHERE crew_id = ?').bind(crew.id).first();
   if (n >= CREW_MAX) fail(409, `This crew is full (${CREW_MAX} people).`);
-  if (user.crew_id) await leaveCrew(db, user);
-  await db.prepare('UPDATE users SET crew_id = ? WHERE id = ?').bind(crew.id, user.id).run();
-  user.crew_id = crew.id;
+  await addMember(db, user, crew.id, mine);
   return crew;
 }
-async function leaveCrew(db, user) {
-  const id = user.crew_id;
-  if (!id) return;
-  await db.batch([
-    db.prepare('UPDATE users SET crew_id = NULL WHERE id = ?').bind(user.id),
-    db.prepare('DELETE FROM reactions WHERE from_id = ?1 OR to_id = ?1').bind(user.id),
-    db.prepare('DELETE FROM nudges WHERE from_id = ?1 OR to_id = ?1').bind(user.id),
-    db.prepare('DELETE FROM live_members WHERE user_id = ?').bind(user.id),
-    // hand the crew to whoever has been around longest, or remove it when empty
-    db.prepare(`UPDATE crews SET owner_id = (SELECT id FROM users WHERE crew_id = ?1 ORDER BY created LIMIT 1)
-                WHERE id = ?1 AND owner_id = ?2 AND EXISTS (SELECT 1 FROM users WHERE crew_id = ?1)`).bind(id, user.id),
-    db.prepare('DELETE FROM crews WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM users WHERE crew_id = ?1)').bind(id),
-  ]);
-  user.crew_id = null;
+async function addMember(db, user, crewId, mine) {
+  if (mine.length >= CREWS_MAX) fail(409, `You can be in up to ${CREWS_MAX} crews. Leave one first.`);
+  // someone who shares very little elsewhere starts out that way here too
+  const share = mine.some((c) => c.share === 'checkins') ? 'checkins' : 'highlights';
+  await db.prepare('INSERT OR IGNORE INTO memberships (user_id, crew_id, share, joined) VALUES (?,?,?,?)').bind(user.id, crewId, share, Date.now()).run();
 }
-const mateOf = async (db, user, id) => {
-  const m = user.crew_id && id !== user.id && await db.prepare('SELECT * FROM users WHERE id = ? AND crew_id = ?').bind(String(id), user.crew_id).first();
-  return m || fail(404, 'That person is not in your crew.');
-};
+async function leaveCrew(db, user, crew) {
+  const all = await crewsOf(db, user), followed = !user.plan && (all.find((c) => c.id === user.follow) || all[0])?.id === crew.id;
+  if (followed && crew.plan) user.plan = crew.plan; // keep training by the same plan
+  if (user.follow === crew.id) user.follow = null;
+  await db.batch([
+    db.prepare('UPDATE users SET plan = ?, follow = ? WHERE id = ?').bind(user.plan, user.follow, user.id),
+    db.prepare('DELETE FROM memberships WHERE user_id = ? AND crew_id = ?').bind(user.id, crew.id),
+    db.prepare('DELETE FROM live_members WHERE user_id = ? AND crew_id = ?').bind(user.id, crew.id),
+    // cheers and nudges go too, unless you still share another crew
+    ...['reactions', 'nudges'].map((t) => db.prepare(`DELETE FROM ${t} WHERE (from_id = ?1 AND to_id NOT IN (${MATES})) OR (to_id = ?1 AND from_id NOT IN (${MATES}))`).bind(user.id)),
+    // hand the crew to whoever has been in it longest, or remove it when empty
+    db.prepare(`UPDATE crews SET owner_id = (SELECT user_id FROM memberships WHERE crew_id = ?1 ORDER BY joined LIMIT 1)
+                WHERE id = ?1 AND owner_id = ?2 AND EXISTS (SELECT 1 FROM memberships WHERE crew_id = ?1)`).bind(crew.id, user.id),
+    db.prepare('DELETE FROM crews WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM memberships WHERE crew_id = ?1)').bind(crew.id),
+  ]);
+}
+const mateOf = async (db, user, id) =>
+  (id !== user.id && await db.prepare(`SELECT * FROM users WHERE id = ?2 AND id IN (${MATES})`).bind(user.id, String(id)).first()) || fail(404, 'That person is not in your crew.');
 
 /* ---------- training together ---------- */
-const liveOf = (db, user) => db.prepare('SELECT * FROM live_members WHERE user_id = ? AND crew_id = ? AND joined > ?').bind(user.id, user.crew_id || '', Date.now() - LIVE_MS).first();
+const liveOf = (db, user) => db.prepare('SELECT l.* FROM live_members l JOIN memberships m ON m.user_id = l.user_id AND m.crew_id = l.crew_id WHERE l.user_id = ? AND l.joined > ?').bind(user.id, Date.now() - LIVE_MS).first();
 const opRow = (r) => ({ seq: r.seq, to: r.to_id, from: r.from_id, date: r.date, op: parse(r.op) });
 const myOps = (db, user, cur) => db.prepare('SELECT * FROM live_ops WHERE to_id = ? AND seq > ? ORDER BY seq LIMIT 200').bind(user.id, Number(cur) || 0);
 async function liveView(db, user, cur) {
@@ -114,7 +125,7 @@ async function liveView(db, user, cur) {
     myOps(db, user, cur),
   ])).map((r) => r.results);
   return {
-    id: mine.session_id, ops: [...ops, ...own].map(opRow),
+    id: mine.session_id, crew: mine.crew_id, ops: [...ops, ...own].map(opRow),
     people: people.map((p) => { const d = parse(p.data); return { id: p.id, name: p.name, color: p.color, date: p.date, card: parse(p.card), day: d && !d.deleted ? liveDay(d) : null, opSeq: d?.opSeq || 0 }; }),
   };
 }
@@ -158,7 +169,7 @@ const open = {
     const recovery = code(16), { salt, pass } = await passFields(body.key);
     const u = {
       id: random(8), username, name: text(body.name || username, 24, 'Name'), color: COLORS.includes(body.color) ? body.color : 'red',
-      units: body.units === 'kg' ? 'kg' : 'lb', share: 'highlights', plan: null, since, crew_id: null, widget: null,
+      units: body.units === 'kg' ? 'kg' : 'lb', share: 'highlights', plan: null, follow: null, since, widget: null,
     };
     u.habits = body.habits ? JSON.stringify(cleanHabits(body.habits)) : null;
     if (body.plan) { const p = cleanPlan(body.plan); u.plan = p && JSON.stringify(p); }
@@ -166,8 +177,8 @@ const open = {
       await db.prepare('INSERT INTO users (id, username, name, color, salt, pass, recovery, units, tz, plan, since, created, habits) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .bind(u.id, username, u.name, u.color, salt, pass, await sha(recovery), u.units, tz, u.plan, since, Date.now(), u.habits).run();
     } catch (e) { if (/UNIQUE/.test(e.message)) fail(409, 'That username is taken. Try another.'); throw e; }
-    const crew = body.invite ? await joinCrew(db, u, body.invite).catch((e) => { if (e instanceof Fail) return null; throw e; }) : null;
-    return { token: await startSession(db, u.id), recovery: prettyCode(recovery), me: publicMe(u, crew), inviteFailed: !!body.invite && !crew };
+    const joined = body.invite ? await joinCrew(db, u, body.invite).catch((e) => { if (e instanceof Fail) return null; throw e; }) : null;
+    return { token: await startSession(db, u.id), recovery: prettyCode(recovery), me: publicMe(u, await crewsOf(db, u)), inviteFailed: !!body.invite && !joined };
   },
 
   'POST /auth/login': async ({ db, body, ip }) => {
@@ -177,7 +188,7 @@ const open = {
     const u = await db.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
     const hash = await sha((u?.salt || 'none') + body.key);
     if (!u || !isKey(body.key) || !same(hash, u.pass)) fail(401, 'That username and password do not match.');
-    return { token: await startSession(db, u.id), me: publicMe(u, await crewOf(db, u)) };
+    return { token: await startSession(db, u.id), me: publicMe(u, await crewsOf(db, u)) };
   },
 
   'POST /auth/reset': async ({ db, body, ip }) => {
@@ -191,33 +202,33 @@ const open = {
       db.prepare('UPDATE users SET salt = ?, pass = ?, recovery = ? WHERE id = ?').bind(salt, pass, await sha(recovery), u.id),
       db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
     ]);
-    return { token: await startSession(db, u.id), recovery: prettyCode(recovery), me: publicMe(u, await crewOf(db, u)) };
+    return { token: await startSession(db, u.id), recovery: prettyCode(recovery), me: publicMe(u, await crewsOf(db, u)) };
   },
 
   'GET /invite': async ({ db, url, ip }) => {
     await limit(db, `invite:${ip}`, 60, 36e5);
-    const c = await db.prepare('SELECT name, (SELECT COUNT(*) FROM users WHERE crew_id = crews.id) AS n FROM crews WHERE code = ?').bind(plainCode(url.searchParams.get('code'))).first();
-    return c ? { name: c.name, people: c.n } : fail(404, 'That invite link no longer works. Ask your friend for a new one.');
+    const c = await db.prepare('SELECT id, name, (SELECT COUNT(*) FROM memberships WHERE crew_id = crews.id) AS n FROM crews WHERE code = ?').bind(plainCode(url.searchParams.get('code'))).first();
+    return c ? { id: c.id, name: c.name, people: c.n } : fail(404, 'That invite link no longer works. Ask your friend for a new one.');
   },
 
   // Daily tasks for Home Screen widgets. Uses its own key, not a login.
   'GET /widget': async (ctx) => {
     const { db } = ctx, u = ctx.widgetUser || await widgetUser(ctx);
-    const today = todayIn(u.tz), crew = await crewOf(db, u);
+    const today = todayIn(u.tz), crews = await crewsOf(db, u);
     const [mine, mates, nudges, habit] = await db.batch([
       db.prepare('SELECT date, data FROM days WHERE user_id = ? AND date BETWEEN ? AND ?').bind(u.id, addDays(today, -120), addDays(today, 7)),
-      db.prepare(`SELECT u.name, u.color, u.tz, d.date, d.pub FROM users u LEFT JOIN days d ON d.user_id = u.id AND d.date BETWEEN ? AND ?
-                  WHERE u.crew_id = ? AND u.id != ? ORDER BY u.name`).bind(addDays(today, -1), addDays(today, 1), u.crew_id || '', u.id),
+      db.prepare(`SELECT u.id, u.name, u.color, u.tz, d.date, d.pub FROM users u LEFT JOIN days d ON d.user_id = u.id AND d.date BETWEEN ?2 AND ?3
+                  WHERE u.id IN (${MATES}) AND u.id != ?1 ORDER BY u.name`).bind(u.id, addDays(today, -1), addDays(today, 1)),
       db.prepare('SELECT u.name FROM nudges n JOIN users u ON u.id = n.from_id WHERE n.to_id = ? AND n.date = ?').bind(u.id, today),
       db.prepare('SELECT * FROM habits WHERE user_id = ? AND date = ?').bind(u.id, today),
     ]);
     const days = Object.fromEntries(mine.results.map((r) => [r.date, parse(r.data, {})]));
     const seen = new Map();
     for (const r of mates.results) {
-      const k = `${r.name}|${r.color}`, done = r.date === todayIn(r.tz) && !!parse(r.pub)?.done;
+      const k = r.id, done = r.date === todayIn(r.tz) && !!parse(r.pub)?.done;
       seen.set(k, { name: r.name, color: r.color, done: done || !!seen.get(k)?.done });
     }
-    return widgetPayload({ days, plan: planOf(u, crew), since: u.since, today, units: u.units, stats: parse(u.stats, {}), name: u.name, crew: [...seen.values()], nudges: nudges.results.map((n) => n.name), habits: habitList(parse(u.habits), habit.results[0], u.units) });
+    return widgetPayload({ days, plan: planOf(u, crews), since: u.since, today, units: u.units, stats: parse(u.stats, {}), name: u.name, crew: [...seen.values()], nudges: nudges.results.map((n) => n.name), habits: habitList(parse(u.habits), habit.results[0], u.units) });
   },
 
   // Check off a habit. This is the only thing a widget key can change.
@@ -249,14 +260,14 @@ const authed = {
   'GET /sync': async ({ db, user, url }) => {
     const since = Number(url.searchParams.get('since')) || 0, now = Date.now();
     const from = since ? since - 5000 : 0;
-    const [[days, habits, ops], crew] = await Promise.all([
+    const [[days, habits, ops], crews] = await Promise.all([
       db.batch([
         db.prepare('SELECT data FROM days WHERE user_id = ? AND synced > ?').bind(user.id, from),
         db.prepare('SELECT * FROM habits WHERE user_id = ? AND synced > ?').bind(user.id, from),
         myOps(db, user, url.searchParams.get('cur')),
-      ]), crewOf(db, user),
+      ]), crewsOf(db, user),
     ]);
-    return { now, me: publicMe(user, crew), days: days.results.map((r) => parse(r.data)).filter(Boolean), habits: habits.results.map(habitRow), ops: ops.results.map(opRow) };
+    return { now, me: publicMe(user, crews), days: days.results.map((r) => parse(r.data)).filter(Boolean), habits: habits.results.map(habitRow), ops: ops.results.map(opRow) };
   },
 
   'POST /days': async ({ db, user, body }) => {
@@ -291,19 +302,21 @@ const authed = {
   },
   // Start a session, or join one that somebody in your crew is in.
   'POST /live': async ({ db, user, body }) => {
-    if (!user.crew_id) fail(409, 'Start or join a crew first.');
+    const mine = await crewsOf(db, user);
+    if (!mine.length) fail(409, 'Start or join a crew first.');
     if (!isDate(body.date) || Math.abs(diffDays(body.date, todayIn(user.tz))) > 1) fail(400, 'You can only train together today.');
-    let id = random(8);
+    // a session belongs to one crew, so people who do not know each other never end up in the same one
+    let id = random(8), crewId = body.crew ? (mine.find((c) => c.id === body.crew) || fail(404, 'You are not in that crew.')).id : mine[0].id;
     if (body.join) {
-      const { results } = await db.prepare('SELECT user_id FROM live_members WHERE session_id = ? AND crew_id = ? AND joined > ?').bind(String(body.join), user.crew_id, Date.now() - LIVE_MS).all();
-      const others = results.filter((r) => r.user_id !== user.id);
+      const { results } = await db.prepare('SELECT user_id, crew_id FROM live_members WHERE session_id = ? AND joined > ?').bind(String(body.join), Date.now() - LIVE_MS).all();
+      const others = results.filter((r) => r.user_id !== user.id && mine.some((c) => c.id === r.crew_id));
       if (!others.length) fail(404, 'That session has ended.');
       if (others.length >= LIVE_MAX) fail(409, `That session is full (${LIVE_MAX} people).`);
-      id = String(body.join);
+      id = String(body.join); crewId = others[0].crew_id;
     }
     await db.prepare(`INSERT INTO live_members (user_id, session_id, crew_id, date, card, joined) VALUES (?,?,?,?,?,?)
       ON CONFLICT (user_id) DO UPDATE SET session_id = excluded.session_id, crew_id = excluded.crew_id, date = excluded.date, card = excluded.card, joined = excluded.joined`)
-      .bind(user.id, id, user.crew_id, body.date, JSON.stringify(cleanCard(body.card)), Date.now()).run();
+      .bind(user.id, id, crewId, body.date, JSON.stringify(cleanCard(body.card)), Date.now()).run();
     return liveView(db, user, body.cur);
   },
   'POST /live/card': async ({ db, user, body }) => { await db.prepare('UPDATE live_members SET card = ? WHERE user_id = ?').bind(JSON.stringify(cleanCard(body.card)), user.id).run(); return { ok: true }; },
@@ -322,7 +335,8 @@ const authed = {
     if (body.name !== undefined) set.name = text(body.name, 24, 'Name');
     if (COLORS.includes(body.color)) set.color = body.color;
     if (['lb', 'kg'].includes(body.units)) set.units = body.units;
-    if (SHARE_LEVELS.includes(body.share)) set.share = body.share;
+    if (SHARE_LEVELS.includes(body.share)) await db.prepare('UPDATE memberships SET share = ? WHERE user_id = ?').bind(body.share, user.id).run(); // older app versions
+    if (body.follow !== undefined) set.follow = body.follow === null ? null : (await crewFor(db, user, String(body.follow))).id;
     if (typeof body.tz === 'string') set.tz = tzOf(body.tz);
     if (body.habits !== undefined) set.habits = JSON.stringify(cleanHabits(body.habits) || fail(400, 'Those habits could not be read.'));
     if (body.plan === null) set.plan = null;
@@ -330,13 +344,13 @@ const authed = {
     const keys = Object.keys(set);
     if (keys.length) await db.prepare(`UPDATE users SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => set[k]), user.id).run();
     Object.assign(user, set);
-    return { me: publicMe(user, await crewOf(db, user)) };
+    return { me: publicMe(user, await crewsOf(db, user)) };
   },
 
   'DELETE /me': async ({ db, user, body, ip }) => {
     await limit(db, `delete:${ip}:${user.id}`, 10, 9e5);
     if (!isKey(body.key) || !same(await sha(user.salt + body.key), user.pass)) fail(401, 'That password is not right.');
-    await leaveCrew(db, user);
+    for (const c of await crewsOf(db, user)) await leaveCrew(db, user, c);
     await db.batch(['live_members WHERE user_id', 'live_ops WHERE to_id', 'live_ops WHERE from_id', 'habits WHERE user_id', 'days WHERE user_id', 'sessions WHERE user_id', 'users WHERE id'].map((t) => db.prepare(`DELETE FROM ${t} = ?`).bind(user.id)));
     return { ok: true };
   },
@@ -349,63 +363,73 @@ const authed = {
   'DELETE /widget-key': async ({ db, user }) => { await db.prepare('UPDATE users SET widget = NULL WHERE id = ?').bind(user.id).run(); return { ok: true }; },
 
   'POST /crew': async ({ db, user, body }) => {
-    const c = { id: random(8), name: text(body.name, 30, 'Crew name'), code: code(10) };
-    if (user.crew_id) await leaveCrew(db, user);
-    await db.batch([
-      db.prepare('INSERT INTO crews (id, name, code, owner_id, created) VALUES (?,?,?,?,?)').bind(c.id, c.name, c.code, user.id, Date.now()),
-      db.prepare('UPDATE users SET crew_id = ? WHERE id = ?').bind(c.id, user.id),
-    ]);
-    user.crew_id = c.id;
-    return { me: publicMe(user, await crewOf(db, user)) };
+    const c = { id: random(8), name: text(body.name, 30, 'Crew name'), code: code(10) }, mine = await crewsOf(db, user);
+    if (mine.length >= CREWS_MAX) fail(409, `You can be in up to ${CREWS_MAX} crews. Leave one first.`);
+    await db.prepare('INSERT INTO crews (id, name, code, owner_id, created) VALUES (?,?,?,?,?)').bind(c.id, c.name, c.code, user.id, Date.now()).run();
+    await addMember(db, user, c.id, mine);
+    return { id: c.id, me: publicMe(user, await crewsOf(db, user)) };
   },
   'PATCH /crew': async ({ db, user, body }) => {
-    const crew = await crewOf(db, user);
-    if (crew?.owner_id !== user.id) fail(403, 'Only the person who runs the crew can change that.');
+    const crew = await crewFor(db, user, body.id);
+    if (crew.owner_id !== user.id) fail(403, 'Only the person who runs the crew can change that.');
     if (body.name !== undefined) crew.name = text(body.name, 30, 'Crew name');
     if (body.plan !== undefined) crew.plan = JSON.stringify(cleanPlan(body.plan) || fail(400, 'That plan could not be read.'));
     if (body.newCode) crew.code = code(10);
     await db.prepare('UPDATE crews SET name = ?, plan = ?, code = ? WHERE id = ?').bind(crew.name, crew.plan, crew.code, crew.id).run();
-    return { me: publicMe(user, crew) };
+    return { me: publicMe(user, await crewsOf(db, user)) };
+  },
+  // What this crew sees of you
+  'POST /crew/share': async ({ db, user, body }) => {
+    const crew = await crewFor(db, user, body.id);
+    if (!SHARE_LEVELS.includes(body.share)) fail(400, 'That sharing setting could not be read.');
+    await db.prepare('UPDATE memberships SET share = ? WHERE user_id = ? AND crew_id = ?').bind(body.share, user.id, crew.id).run();
+    return { me: publicMe(user, await crewsOf(db, user)) };
   },
   'POST /crew/join': async ({ db, user, body, ip }) => {
     await limit(db, `join:${ip}`, 20, 36e5);
-    return { me: publicMe(user, await joinCrew(db, user, body.code)) };
+    const crew = await joinCrew(db, user, body.code);
+    return { id: crew.id, me: publicMe(user, await crewsOf(db, user)) };
   },
-  'POST /crew/leave': async ({ db, user }) => { await leaveCrew(db, user); return { me: publicMe(user, null) }; },
+  'POST /crew/leave': async ({ db, user, body }) => { await leaveCrew(db, user, await crewFor(db, user, body.id)); return { me: publicMe(user, await crewsOf(db, user)) }; },
   'POST /crew/remove': async ({ db, user, body }) => {
-    const crew = await crewOf(db, user), mate = await mateOf(db, user, body.id);
+    const mate = await mateOf(db, user, body.id), crew = await crewFor(db, user, body.crew);
     if (crew.owner_id !== user.id) fail(403, 'Only the person who runs the crew can remove people.');
-    await leaveCrew(db, mate);
+    if (!(await crewsOf(db, mate)).some((c) => c.id === crew.id)) fail(404, 'That person is not in your crew.');
+    await leaveCrew(db, mate, crew);
     return { ok: true };
   },
 
+  // Everyone you share a crew with, once each, and which of your crews they are in.
   'GET /crew': async ({ db, user }) => {
-    if (!user.crew_id) return { crew: null };
+    const crews = await crewsOf(db, user);
+    if (!crews.length) return { crew: null, crews: [] };
     const today = todayIn(user.tz), from = addDays(monday(today), -35);
-    const [crew, people, days, reactions, nudges, live] = (await db.batch([
-      db.prepare('SELECT * FROM crews WHERE id = ?').bind(user.crew_id),
-      db.prepare('SELECT id, name, color, share, plan, since, stats, tz FROM users WHERE crew_id = ? ORDER BY created').bind(user.crew_id),
-      db.prepare(`SELECT d.user_id, d.date, d.pub, d.updated FROM users u JOIN days d ON d.user_id = u.id WHERE u.crew_id = ? AND d.date >= ?`).bind(user.crew_id, from),
-      db.prepare(`SELECT r.to_id, r.from_id, r.date, r.emoji, r.at FROM users u JOIN reactions r ON r.to_id = u.id WHERE u.crew_id = ? AND r.date >= ?`).bind(user.crew_id, addDays(today, -14)),
-      db.prepare(`SELECT n.to_id, n.from_id, n.date FROM users u JOIN nudges n ON n.to_id = u.id WHERE u.crew_id = ?1 AND n.date >= ?2 AND (n.to_id = ?3 OR n.from_id = ?3)`).bind(user.crew_id, addDays(today, -1), user.id),
-      db.prepare('SELECT user_id, session_id, date FROM live_members WHERE crew_id = ? AND joined > ?').bind(user.crew_id, Date.now() - LIVE_MS),
+    const [people, days, reactions, nudges, live] = (await db.batch([
+      db.prepare(`SELECT u.id, u.name, u.color, u.since, u.stats, u.tz, group_concat(b.crew_id || ':' || b.share) AS ties,
+                    COALESCE(u.plan, (SELECT c.plan FROM memberships x JOIN crews c ON c.id = x.crew_id WHERE x.user_id = u.id ORDER BY (c.id = u.follow) DESC, x.joined, c.id LIMIT 1)) AS plan
+                  FROM memberships a JOIN memberships b ON b.crew_id = a.crew_id JOIN users u ON u.id = b.user_id WHERE a.user_id = ? GROUP BY u.id ORDER BY MIN(b.joined)`).bind(user.id),
+      db.prepare(`SELECT user_id, date, pub, updated FROM days WHERE user_id IN (${MATES}) AND date >= ?2`).bind(user.id, from),
+      db.prepare(`SELECT to_id, from_id, date, emoji, at FROM reactions WHERE to_id IN (${MATES}) AND from_id IN (${MATES}) AND date >= ?2`).bind(user.id, addDays(today, -14)),
+      db.prepare('SELECT to_id, from_id, date FROM nudges WHERE date >= ?2 AND (to_id = ?1 OR from_id = ?1)').bind(user.id, addDays(today, -1)),
+      db.prepare('SELECT user_id, session_id, crew_id, date FROM live_members WHERE crew_id IN (SELECT crew_id FROM memberships WHERE user_id = ?) AND joined > ?').bind(user.id, Date.now() - LIVE_MS),
     ])).map((r) => r.results);
-    if (!crew[0]) return { crew: null };
-    const share = Object.fromEntries(people.map((p) => [p.id, p.share]));
+    // in two crews together: you see what they share with the more open one
+    const ties = Object.fromEntries(people.map((p) => [p.id, p.ties.split(',').map((t) => t.split(':'))]));
+    const share = Object.fromEntries(people.map((p) => [p.id, p.id === user.id ? 'everything' : SHARE_LEVELS[Math.max(...ties[p.id].map(([, l]) => SHARE_LEVELS.indexOf(l)))] || 'checkins']));
+    const view = crews.map((c) => ({ id: c.id, name: c.name, code: c.code, owner: c.owner_id, plan: parse(c.plan) }));
     return {
-      now: Date.now(),
-      crew: { id: crew[0].id, name: crew[0].name, code: crew[0].code, owner: crew[0].owner_id, plan: parse(crew[0].plan) },
+      now: Date.now(), crew: view[0], crews: view,
       people: people.map((p) => ({
-        id: p.id, name: p.name, color: p.color, share: p.share, plan: parse(p.plan) || parse(crew[0].plan), since: p.since, today: todayIn(p.tz),
-        stats: p.share === 'checkins' ? { ...parse(p.stats, {}), total: undefined } : parse(p.stats, {}),
+        id: p.id, name: p.name, color: p.color, share: share[p.id], crews: ties[p.id].map(([c]) => c), plan: parse(p.plan), since: p.since, today: todayIn(p.tz),
+        stats: share[p.id] === 'checkins' ? { ...parse(p.stats, {}), total: undefined } : parse(p.stats, {}),
       })),
       days: days.flatMap((d) => {
         const p = parse(d.pub);
-        return p?.date && (p.done || p.sets) ? [{ u: d.user_id, updated: d.updated, ...limitPub(p, d.user_id === user.id ? 'everything' : share[d.user_id]) }] : [];
+        return p?.date && (p.done || p.sets) ? [{ u: d.user_id, updated: d.updated, ...limitPub(p, share[d.user_id]) }] : [];
       }),
       reactions, nudges,
       // sessions that still have somebody training
-      live: live.filter((m) => !days.some((d) => d.user_id === m.user_id && d.date === m.date && parse(d.pub)?.done)).map((m) => ({ id: m.session_id, u: m.user_id })),
+      live: live.filter((m) => !days.some((d) => d.user_id === m.user_id && d.date === m.date && parse(d.pub)?.done)).map((m) => ({ id: m.session_id, u: m.user_id, crew: m.crew_id })),
     };
   },
 
@@ -423,10 +447,10 @@ const authed = {
 
   'POST /nudge': async ({ db, user, body }) => {
     const mate = await mateOf(db, user, body.to), today = todayIn(mate.tz);
-    const crew = await crewOf(db, user);
+    const crews = await crewsOf(db, mate);
     const day = parse((await db.prepare('SELECT pub FROM days WHERE user_id = ? AND date = ?').bind(mate.id, today).first())?.pub);
     if (day?.done) fail(409, `${mate.name} already trained today.`);
-    if (!plannedFocus(planOf(mate, crew), today)) fail(409, `${mate.name} has a rest day.`);
+    if (!plannedFocus(planOf(mate, crews), today)) fail(409, `${mate.name} has a rest day.`);
     await db.prepare('INSERT OR IGNORE INTO nudges (to_id, date, from_id, at) VALUES (?,?,?,?)').bind(mate.id, today, user.id, Date.now()).run();
     return { ok: true, date: today };
   },

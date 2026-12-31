@@ -17,7 +17,8 @@ export const today = signal(localToday());
 export const session = signal(saved.token || null);
 export const me = signal(saved.me || guest());
 export const days = signal(saved.days || {});
-export const crewData = signal(saved.crew || null);
+export const crewData = signal(saved.crew?.crews ? saved.crew : null);
+export const crewTab = signal(saved.crewTab || null); // the crew on screen
 export const started = signal(!!saved.started || !!saved.token);
 export const widgetKey = signal(saved.widgetKey || null);
 export const habits = signal(saved.habits || {}); // { [date]: { creatine, water in ml } }
@@ -29,7 +30,10 @@ let dirty = new Set(saved.dirty || []), lastSync = saved.lastSync || 0, seenAt =
 setToken(session.value);
 
 export const units = computed(() => me.value.units);
-export const plan = computed(() => me.value.plan || me.value.crew?.plan || null);
+export const crews = computed(() => me.value.crews || (me.value.crew ? [{ share: me.value.share, ...me.value.crew }] : []));
+// the crew whose plan you train by when you have none of your own
+export const planCrew = computed(() => crews.value.find((c) => c.id === me.value.follow) || crews.value[0] || null);
+export const plan = computed(() => me.value.plan || planCrew.value?.plan || null);
 export const history = computed(() => buildHistory(days.value, today.value));
 export const week = computed(() => weekStats(days.value, plan.value, me.value.since, today.value));
 export const streak = computed(() => weekStreak(days.value, plan.value, me.value.since, today.value));
@@ -41,7 +45,7 @@ const persist = () => {
 };
 export const flush = () => {
   clearTimeout(timer);
-  const ok = write(KEY, { token: session.value, me: me.value, days: days.value, crew: crewData.value, dirty: [...dirty], lastSync, started: started.value, widgetKey: widgetKey.value, seenAt, habits: habits.value, habitQueue });
+  const ok = write(KEY, { token: session.value, me: me.value, days: days.value, crew: crewData.value, dirty: [...dirty], lastSync, started: started.value, widgetKey: widgetKey.value, seenAt, crewTab: crewTab.value, habits: habits.value, habitQueue });
   if (!ok) toast('This device is out of storage, so new logs may not be kept offline.');
 };
 addEventListener('pagehide', flush);
@@ -135,7 +139,7 @@ export async function sync(quick = false) {
 }
 export async function loadCrew() {
   if (!session.value || !hasServer) return;
-  if (!me.value.crew) { crewData.value = null; return; }
+  if (!crews.value.length) { crewData.value = null; return; }
   try {
     const c = await api('GET', '/crew');
     crewData.value = c.crew ? c : null; persist(); announce(c);
@@ -193,7 +197,8 @@ export const setWidgetKey = (k) => { widgetKey.value = k; persist(); };
 const wake = () => { today.value = localToday(); sync(); };
 document.addEventListener('visibilitychange', () => { document.hidden ? flush() : wake(); });
 addEventListener('online', () => sync());
-setInterval(() => { if (!document.hidden) { today.value = localToday(); if (me.value.crew) loadCrew(); } }, 45000);
+let n = 0;
+setInterval(() => { if (!document.hidden) { today.value = localToday(); if (crews.value.length && (n++ % 3 === 0 || (crewData.value?.people?.length || 0) < 40)) loadCrew(); } }, 45000);
 if (session.value) { sync(); api('PATCH', '/me', { tz }).catch(() => {}); }
 
 export { tz };

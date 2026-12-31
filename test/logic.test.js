@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../shared/logic.js';
-import { FOCUS, EX, EXERCISES } from '../shared/catalog.js';
+import { FOCUS, EX, EXERCISES, EQUIPMENT, GROUPS, exInfo, readVariant, variantId } from '../shared/catalog.js';
 
 const T = '2026-12-31'; // a Thursday
 const wk = (date, id, sets, extra = {}) => ({ [date]: { date, focus: 'legs', done: true, ex: [{ id, sets }], ...extra } });
@@ -18,6 +18,34 @@ test('dates and the default plan', () => {
 test('templates only use known exercises', () => {
   for (const f of Object.values(FOCUS)) for (const id of f.ex) assert.ok(EX[id], id);
   assert.equal(new Set(EXERCISES.map((e) => e.id)).size, EXERCISES.length);
+});
+test('the bigger library keeps every earlier exercise and has no clashes', () => {
+  assert.ok(EXERCISES.length > 250, String(EXERCISES.length));
+  for (const id of ['back-squat', 'dumbbell-row', 'skull-crusher', 'overhead-triceps-extension', 't-bar-row', 'push-up', 'close-grip-bench-press', 'romanian-deadlift', 'rowing-machine', 'ab-wheel']) assert.ok(EX[id], id);
+  for (const e of EXERCISES) { assert.ok(e.sets > 0 && e.lo > 0 && e.hi >= e.lo && e.name && (EQUIPMENT[e.eq] || e.eq === 'cardio') && GROUPS[e.group], JSON.stringify(e)); assert.ok(e.kind !== 'weight' || e.start > 0, e.id); }
+});
+test('variations have their own identity, name and history', () => {
+  const id = variantId('leg-extension', { uni: true, eq: 'machine', style: 'paused' });
+  assert.equal(id, 'leg-extension~uni~s-paused');
+  assert.equal(exInfo({ id }).name, 'Leg extension (one side, paused)'); assert.equal(exInfo({ id }).uni, true);
+  assert.equal(variantId('dumbbell-row', { uni: true, eq: 'dumbbell' }), 'dumbbell-row'); // already one side
+  assert.deepEqual(readVariant('bench-press~e-dumbbell~g-neutral~zzz~e-__proto__'), { base: 'bench-press', uni: null, eq: 'dumbbell', grip: 'neutral', pos: null, style: null });
+  assert.equal(exInfo({ id: 'bench-press~e-band' }).kind, 'body');
+  assert.equal(exInfo({ id: 'my-sled~uni', name: 'Sled drag', kind: 'weight' }).name, 'Sled drag (one side)');
+  const days = wk('2026-12-24', 'leg-extension', [s(100, 12), s(100, 12)]), h = L.buildHistory(days, T);
+  const tip = L.suggest({ id: 'leg-extension~uni' }, h, T, 'lb');
+  assert.equal(L.toUnit(tip.w, 'lb'), 45); assert.match(tip.why, /usual leg extension/);
+  assert.equal(L.recordFor({ id: 'leg-extension~uni', sets: [s(500, 12)] }, h), null);
+});
+test('one side at a time: volume counts both, targets use the weaker side', () => {
+  const day = (id, sets) => ({ ex: [{ id, sets }] });
+  assert.equal(L.volume(day('leg-extension', [{ w: 10, r: 10 }])), 100);
+  assert.equal(L.volume(day('leg-extension~uni', [{ w: 10, r: 10 }])), 200);
+  assert.equal(L.volume(day('leg-extension~uni', [{ w: 10, r: 8, lr: [10, 8] }])), 180);
+  assert.deepEqual(L.cleanSet({ w: 10, r: 99, lr: [10, 8] }), { w: 10, r: 8, lr: [10, 8] });
+  assert.deepEqual(L.cleanSet({ w: 10, r: 9, lr: [9, 9] }), { w: 10, r: 9 });
+  assert.equal(L.fmtSet('weight', { w: 10, r: 8, lr: [10, 8] }, 'kg'), '10 × 10/8');
+  assert.deepEqual(L.loadBar(L.fromUnit(75, 'lb'), 'lb', 'ez').plates, [25]);
 });
 test('units survive a round trip', () => {
   for (const lb of [45, 47.5, 132.5, 135, 225, 405]) assert.equal(L.toUnit(L.fromUnit(lb, 'lb'), 'lb'), lb);

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'preact/hooks';
 import { COLORS, FOCUS, SHARE_LEVELS, exInfo } from '../shared/catalog.js';
 import { badgeInfo, buildHistory, diffDays, e1rm, fmtGoal, fmtNum, fmtShort, fmtSet, nextGoals, setCount, toUnit, volume, weekFor, withPlanVersion, WEEKDAYS } from '../shared/logic.js';
 import { API, api, deriveKey, hasServer } from './api.js';
-import { crewData, days, me, plan, session, setMe, setWidgetKey, signOut, signOutLocal, streak, syncState, today, toast, units, updateMe, widgetKey, loadCrew } from './store.js';
+import { crewData, crews, days, me, plan, planCrew, session, setMe, setWidgetKey, signOut, signOutLocal, streak, syncState, today, toast, units, updateMe, widgetKey, loadCrew } from './store.js';
 import { back, Choice, copy, Err, go, Icon, niceDate, Plate, Sheet, useAction } from './ui.jsx';
 import { widgetScript } from './widget-script.js';
 import { shareInvite } from './crew.jsx';
@@ -93,8 +93,8 @@ function Chart({ pts, spark, kind, u }) {
 /* ---------- settings ---------- */
 const SHARE_TEXT = {
   checkins: ['Check-ins', 'Which days you trained, and what kind of workout. Nothing else.'],
-  highlights: ['Highlights', 'Also new bests as a percentage, sets, time and milestones. Never weights.'],
-  everything: ['Everything', 'Also the weights and reps of your best sets.'],
+  highlights: ['Highlights', 'Which days you trained, plus new bests as a percentage, sets, time and milestones. Never weights.'],
+  everything: ['Everything', 'All of that, plus the weights and reps of your best sets.'],
 };
 export function SettingsPage() {
   const m = me.value, signed = !!session.value, [sheet, setSheet] = useState(null);
@@ -118,13 +118,11 @@ export function SettingsPage() {
 
       <section><h2>Daily habits</h2><p>{m.habits && (m.habits.creatine || m.habits.water) ? `Tracking ${[m.habits.creatine && 'creatine', m.habits.water && `${fmtGoal(m.habits.goal, m.units)} of water`].filter(Boolean).join(' and ')}.` : 'Creatine and water, checked off each day.'}</p><button class="btn soft" onClick={() => setSheet('habits')}>{m.habits ? 'Change habits' : 'Set up habits'}</button></section>
 
-      {signed && <section><h2>What your crew sees</h2>
-        <div class="levels" role="radiogroup" aria-label="What your crew sees">{SHARE_LEVELS.map((l) => <button key={l} role="radio" aria-checked={m.share === l} onClick={() => save({ share: l })}><strong>{SHARE_TEXT[l][0]}</strong><span>{SHARE_TEXT[l][1]}</span></button>)}</div>
-        <p class="quiet small">Notes, bodyweight, creatine, water and how a workout felt are never shared. People you train with in a shared workout see that workout's sets and weights. Only your crew can see you, and there is no search or public profile.</p>
-      </section>}
-
       {signed && <section><h2>iPhone widget</h2><p>See today's exercises on your Home Screen, and check off creatine and water.</p><button class="btn soft" onClick={() => setSheet('widget')}>Set up widget</button></section>}
-      {signed && m.crew && <CrewSettings />}
+      {signed && crews.value.length > 0 && <section><h2>{crews.value.length > 1 ? 'Your crews' : 'Your crew'}</h2>
+        {crews.value.map((c) => <CrewSettings key={c.id} c={c} />)}
+        <p class="quiet small">Notes, bodyweight, creatine, water and how a workout felt are never shared. People you train with in a shared workout see that workout's sets and weights. Someone who is in two crews with you sees what you share with the more open one. There is no search or public profile.</p>
+      </section>}
 
       <section><h2>Your data</h2>
         {signed && <p class="quiet">{syncState.value === 'offline' ? 'Offline. New workouts are saved here and sync later.' : syncState.value === 'saving' ? 'Saving' : 'Everything is saved to your account.'}</p>}
@@ -143,12 +141,12 @@ export function SettingsPage() {
 const PlanRow = ({ week }) => <div class="planrow">{week.map((f, i) => <span key={i}><small>{WEEKDAYS[i].slice(0, 3)}</small><Plate color={f ? FOCUS[f].color : 'steel'} size={36} state={f ? 'done' : 'rest'} /><small>{f ? FOCUS[f].short : 'Rest'}</small></span>)}</div>;
 
 function exportData() {
-  const u = units.value, rows = [['date', 'workout', 'finished', 'exercise', 'set', 'type', `weight_${u}`, 'reps_or_seconds_or_minutes', 'reps_left', 'exercise_note', 'day_note', `bodyweight_${u}`]];
+  const u = units.value, rows = [['date', 'workout', 'finished', 'exercise', 'set', 'type', `weight_${u}`, 'reps_or_seconds_or_minutes', 'reps_left', 'gear', 'exercise_note', 'day_note', `bodyweight_${u}`]];
   for (const d of Object.keys(days.value).sort()) {
     const x = days.value[d]; if (x.deleted || !(x.done || setCount(x))) continue;
     const base = [d, FOCUS[x.focus]?.name || '', x.done ? 'yes' : 'no'], tail = [x.note || '', x.bw ? toUnit(x.bw, u) : ''];
-    const sets = (x.ex || []).flatMap((e) => e.sets.map((s, i) => [...base, exInfo(e).name, i + 1, s.t || 'working', toUnit(s.w || 0, u), s.r, s.rir ?? '', e.note || '', ...tail]));
-    rows.push(...(sets.length ? sets : [[...base, '', '', '', '', '', '', '', ...tail]]));
+    const sets = (x.ex || []).flatMap((e) => e.sets.map((s, i) => [...base, exInfo(e).name, i + 1, s.t || 'working', toUnit(s.w || 0, u), s.lr ? `${s.lr[0]} left ${s.lr[1]} right` : s.r, s.rir ?? '', (e.gear || []).join(' '), e.note || '', ...tail]));
+    rows.push(...(sets.length ? sets : [[...base, '', '', '', '', '', '', '', '', ...tail]]));
   }
   const cell = (v) => { let s = String(v); if (/^[=+\-@]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
@@ -156,23 +154,24 @@ function exportData() {
 }
 
 function PlanSheet({ onClose }) {
-  const m = me.value, crew = m.crew, own = m.plan, [scope, setScope] = useState(crew && !own ? 'crew' : 'me');
-  const start = scope === 'crew' ? crew?.plan : m.plan || crew?.plan;
-  const [week, setWeek] = useState(() => [...weekFor(start, today.value)]);
-  const locked = scope === 'crew' && !crew?.owner;
-  const pickScope = (s) => { setScope(s); setWeek([...weekFor(s === 'crew' ? crew.plan : m.plan || crew?.plan, today.value)]); };
+  const m = me.value, list = crews.value, own = m.plan, [scope, setScope] = useState(own || !planCrew.value ? 'me' : planCrew.value.id);
+  const crew = list.find((c) => c.id === scope), planFor = (id) => weekFor(id === 'me' ? plan.value : list.find((c) => c.id === id).plan, today.value);
+  const [week, setWeek] = useState(() => [...planFor(scope)]);
+  const locked = !!crew && !crew.owner;
+  const pickScope = (id) => { setScope(id); setWeek([...planFor(id)]); };
   const save = useAction(async () => {
-    if (scope === 'crew') {
-      if (crew.owner) { const r = await api('PATCH', '/crew', { plan: withPlanVersion(crew.plan, week, today.value) }); setMe(r.me); }
-      if (own) await updateMe({ plan: null });
+    if (crew) {
+      if (crew.owner) { const r = await api('PATCH', '/crew', { id: crew.id, plan: withPlanVersion(crew.plan, week, today.value) }); setMe(r.me); }
+      if (own || planCrew.value?.id !== crew.id) await updateMe({ plan: null, follow: crew.id });
       loadCrew();
-    } else await updateMe({ plan: withPlanVersion(m.plan || crew?.plan, week, today.value) });
+    } else await updateMe({ plan: withPlanVersion(plan.value, week, today.value) });
     toast('Plan saved.'); onClose();
   });
   return (
     <Sheet title="Your week" onClose={onClose}>
-      {crew && <Choice label="Whose plan" value={scope} onChange={pickScope} options={[['crew', crew.owner ? 'Whole crew' : 'Same as crew'], ['me', 'Just me']]} />}
-      {locked && <p class="quiet">You follow the plan set by whoever runs {crew.name}.</p>}
+      {list.length > 0 && <label class="field"><span>Train by</span><select value={scope} onChange={(e) => pickScope(e.target.value)}><option value="me">My own plan</option>{list.map((c) => <option key={c.id} value={c.id}>{c.name}'s plan{c.owner ? ' (you set it)' : ''}</option>)}</select></label>}
+      {crew?.owner && <p class="quiet">Changes apply to everyone who trains by {crew.name}'s plan.</p>}
+      {locked && <p class="quiet">This one is set by whoever runs {crew.name}.</p>}
       <div class="plan">{week.map((f, i) => (
         <label key={i}><Plate color={f ? FOCUS[f].color : 'steel'} size={34} state={f ? 'done' : 'rest'} /><span>{WEEKDAYS[i]}</span>
           <select disabled={locked} value={f || ''} onChange={(e) => setWeek(week.map((x, j) => (j === i ? e.target.value || null : x)))}><option value="">Rest</option>{Object.entries(FOCUS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></label>
@@ -207,26 +206,31 @@ function WidgetSheet({ onClose }) {
   );
 }
 
-function CrewSettings() {
-  const c = me.value.crew, [sure, setSure] = useState(false);
+function CrewSettings({ c }) {
+  const [sure, setSure] = useState(false), [open, setOpen] = useState(false);
   const act = useAction(async (fn) => { await fn(); });
   const go1 = async (method, path, body, said) => { const r = await api(method, path, body); if (r.me) setMe(r.me); await loadCrew(); if (said) toast(said); };
   return (
-    <section><h2>{c.name}</h2>
-      {c.owner && <label class="field"><span>Crew name</span><input defaultValue={c.name} maxLength="30" onChange={(e) => act.run(() => go1('PATCH', '/crew', { name: e.target.value }, 'Crew renamed.'))} /></label>}
-      <div class="row wrap"><button class="btn soft" onClick={shareInvite}><Icon name="share" size={18} />Invite</button>
-        {c.owner && <button class="btn soft" onClick={() => act.run(() => go1('PATCH', '/crew', { newCode: true }, 'New invite link made. The old one no longer works.'))}>New invite link</button>}
-        {c.owner && <People run={act.run} call={go1} />}
-        <button class="btn soft danger" onClick={() => (sure ? act.run(() => go1('POST', '/crew/leave', {}, 'You left the crew.')) : setSure(true))}>{sure ? 'Tap again to leave' : 'Leave crew'}</button></div>
+    <div class="card stack">
+      <h3>{c.name}</h3>
+      <div class="field"><span>What {c.name} sees of you</span><Choice label={`What ${c.name} sees of you`} value={c.share} onChange={(share) => act.run(() => go1('POST', '/crew/share', { id: c.id, share }))} options={SHARE_LEVELS.map((l) => [l, SHARE_TEXT[l][0]])} /><p class="quiet small">{SHARE_TEXT[c.share]?.[1]}</p></div>
+      <div class="row wrap"><button class="btn soft slim" onClick={() => shareInvite(c)}><Icon name="share" size={18} />Invite</button><button class="btn soft slim" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Less' : 'Manage'}</button></div>
+      {open && <>
+        {c.owner && <label class="field"><span>Crew name</span><input defaultValue={c.name} maxLength="30" onChange={(e) => act.run(() => go1('PATCH', '/crew', { id: c.id, name: e.target.value }, 'Crew renamed.'))} /></label>}
+        <div class="row wrap">
+          {c.owner && <button class="btn soft slim" onClick={() => act.run(() => go1('PATCH', '/crew', { id: c.id, newCode: true }, 'New invite link made. The old one no longer works.'))}>New invite link</button>}
+          {c.owner && <People crew={c} run={act.run} call={go1} />}
+          <button class="btn soft slim danger" onClick={() => (sure ? act.run(() => go1('POST', '/crew/leave', { id: c.id }, `You left ${c.name}.`)) : setSure(true))}>{sure ? 'Tap again to leave' : 'Leave crew'}</button></div>
+      </>}
       <Err>{act.error}</Err>
-    </section>
+    </div>
   );
 }
 
-function People({ run, call }) {
-  const [open, setOpen] = useState(false), [sure, setSure] = useState(null), mates = (crewData.value?.people || []).filter((p) => p.id !== me.value.id);
+function People({ crew, run, call }) {
+  const [open, setOpen] = useState(false), [sure, setSure] = useState(null), mates = (crewData.value?.people || []).filter((p) => p.id !== me.value.id && p.crews.includes(crew.id));
   if (!mates.length) return null;
-  return <><button class="btn soft" onClick={() => setOpen(true)}>Manage people</button>{open && <Sheet title="People" onClose={() => setOpen(false)}><ul class="list">{mates.map((p) => <li key={p.id} class="row between"><span>{p.name}</span><button class="textbtn danger" onClick={() => (sure === p.id ? run(() => call('POST', '/crew/remove', { id: p.id }, `${p.name} was removed.`)) : setSure(p.id))}>{sure === p.id ? 'Tap again to remove' : 'Remove'}</button></li>)}</ul></Sheet>}</>;
+  return <><button class="btn soft slim" onClick={() => setOpen(true)}>Remove people</button>{open && <Sheet title="People" onClose={() => setOpen(false)}><ul class="list">{mates.map((p) => <li key={p.id} class="row between"><span>{p.name}</span><button class="textbtn danger" onClick={() => (sure === p.id ? run(() => call('POST', '/crew/remove', { crew: crew.id, id: p.id }, `${p.name} was removed.`)) : setSure(p.id))}>{sure === p.id ? 'Tap again to remove' : 'Remove'}</button></li>)}</ul></Sheet>}</>;
 }
 
 function DeleteSheet({ onClose }) {

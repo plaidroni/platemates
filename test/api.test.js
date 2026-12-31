@@ -131,6 +131,47 @@ test('crew ownership, plan, new code, removal', async () => {
   assert.equal((await call('POST', '/crew/remove', { id: b.me.id }, a.token)).status, 200);
   assert.equal((await call('GET', '/crew', null, b.token)).crew, null);
 });
+test('several crews at once, each with its own sharing', async () => {
+  const mk = async (n, k) => call('POST', '/auth/signup', { username: n, name: n, key: K(k), tz });
+  const [p, q, z] = [await mk('pat', '1'), await mk('quinn', '2'), await mk('zed', '3')];
+  const gym = (await call('POST', '/crew', { name: 'Gym' }, p.token)).me.crews[0], fam = (await call('POST', '/crew', { name: 'Family' }, p.token)).me.crews[1];
+  assert.equal((await call('POST', '/crew/join', { code: gym.code }, q.token)).id, gym.id);
+  assert.equal((await call('POST', '/crew/join', { code: fam.code }, z.token)).id, fam.id);
+  await call('POST', '/days', { days: [log] }, p.token);
+  await call('POST', '/crew/share', { id: gym.id, share: 'everything' }, p.token);
+  await call('POST', '/crew/share', { id: fam.id, share: 'checkins' }, p.token);
+  assert.equal((await call('POST', '/crew/share', { id: fam.id, share: 'everything' }, q.token)).status, 404);
+  const see = async (t) => (await call('GET', '/crew', null, t));
+  const all = await see(p.token);
+  assert.deepEqual(all.people.map((x) => x.name).sort(), ['pat', 'quinn', 'zed']); assert.equal(all.crews.length, 2);
+  assert.ok((await see(q.token)).days[0].top); assert.equal((await see(z.token)).days[0].top, undefined);
+  assert.deepEqual((await see(z.token)).people.map((x) => x.name).sort(), ['pat', 'zed']); // never sees the other crew
+  assert.equal((await call('POST', '/react', { to: q.me.id, date: today, emoji: '🔥' }, z.token)).status, 404);
+  await call('POST', '/react', { to: p.me.id, date: today, emoji: '🔥' }, q.token);
+  assert.equal((await see(p.token)).reactions.length, 1); assert.equal((await see(z.token)).reactions.length, 0);
+  // a session stays inside its crew
+  const card = { focus: 'legs', ex: [] }, live = await call('POST', '/live', { date: today, card, crew: gym.id }, p.token);
+  assert.equal((await call('POST', '/live', { join: live.id, date: today, card }, z.token)).status, 404);
+  assert.equal((await call('POST', '/live', { join: live.id, date: today, card }, q.token)).people.length, 2);
+  // joining the second crew too: the more open setting counts, and people appear once
+  await call('POST', '/crew/join', { code: gym.code }, z.token);
+  const both = await see(z.token);
+  assert.ok(both.days[0].top); assert.equal(both.people.filter((x) => x.name === 'pat').length, 1); assert.equal(both.people.find((x) => x.name === 'pat').crews.length, 2);
+  // plans: follow a chosen crew, and keep the plan after leaving
+  const pushDay = withPlanVersion(null, ['push', null, null, null, null, null, null], '2026-01-05');
+  await call('PATCH', '/crew', { id: gym.id, plan: pushDay }, p.token);
+  assert.equal(plannedFocus((await see(p.token)).people.find((x) => x.name === 'zed').plan, '2026-01-05'), 'legs'); // Family came first
+  assert.equal((await call('PATCH', '/me', { follow: gym.id }, z.token)).me.follow, gym.id);
+  assert.equal(plannedFocus((await see(p.token)).people.find((x) => x.name === 'zed').plan, '2026-01-05'), 'push');
+  const left = await call('POST', '/crew/leave', { id: gym.id }, z.token);
+  assert.equal(left.me.crews.length, 1); assert.equal(plannedFocus(left.me.plan, '2026-01-05'), 'push');
+  // removing someone from one crew leaves the other alone; leaving hands it over
+  assert.equal((await call('POST', '/crew/remove', { crew: gym.id, id: z.me.id }, p.token)).status, 404);
+  await call('POST', '/crew/leave', { id: gym.id }, p.token);
+  const after = (await call('GET', '/sync', null, q.token)).me;
+  assert.equal(after.crews[0].owner, true); assert.equal((await see(p.token)).crews.length, 1);
+  assert.equal((await call('GET', '/live', null, p.token)).id, null);
+});
 test('recovery code resets the password and signs out other devices', async () => {
   assert.equal((await call('POST', '/auth/reset', { username: 'ana', code: 'WRONG', key: K('d') })).status, 401);
   const r = await call('POST', '/auth/reset', { username: 'ana', code: a.recovery.toLowerCase(), key: K('d') });

@@ -3,12 +3,13 @@
 A workout calendar you fill in with friends. Every planned workout is a plate, every week is a barbell.
 
 - **Calendar first.** Monday legs, Tuesday chest and triceps, Wednesday back and biceps, Thursday legs and arms. Change it any time in Settings.
+- **315 exercises, and every way to do them.** Search by muscle or equipment, then set one side at a time, other equipment, grip, position, style and gear. Each variation keeps its own history and targets.
 - **Fast logging.** Weight, reps, sets, warm-ups, drop sets, reps in reserve, notes, bodyweight and time. Works offline and syncs later.
 - **Suggestions.** Each exercise opens with a target worked out from your last sessions: add weight, add a rep, repeat, or ease off.
 - **Celebrations.** New bests, milestones, full weeks and streaks.
 - **Train together.** Join a crew mate's workout. Everyone keeps their own log, and anyone in the session can log sets for anyone else.
 - **Daily habits.** Creatine and a water goal, in the app and on the widget. Always private.
-- **Crews.** One invite link, up to 20 people. See everyone's week, cheer, and nudge.
+- **Crews.** One invite link, up to 20 people. Join several, each with its own sharing setting. See everyone's week, cheer, and nudge.
 
 ## How it runs
 
@@ -32,7 +33,7 @@ If your token reaches more than one Cloudflare account, also add `CLOUDFLARE_ACC
 
 ## Privacy
 
-Each person picks what their crew sees. The server enforces it, so hidden details are never sent.
+Each person picks what each of their crews sees. The server enforces it, so hidden details are never sent.
 
 | | Check-ins | Highlights (default) | Everything |
 |---|---|---|---|

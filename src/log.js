@@ -3,7 +3,7 @@
 // training partner logs for you.
 import { signal } from '@preact/signals';
 import { exInfo } from '../shared/catalog.js';
-import { buildHistory, isRepeat, newBadges, recordFor, recordsFor, setCount, suggest, workSets } from '../shared/logic.js';
+import { buildHistory, isBar, isRepeat, newBadges, recordFor, recordsFor, setCount, suggest, workSets } from '../shared/logic.js';
 import { blankDay, celebration, days, me, plan, saveDay, today, toast, units } from './store.js';
 import { burst, buzz } from './confetti.js';
 
@@ -41,6 +41,6 @@ export function logSet(date, item, set, { el, by, extra = {} } = {}) {
   if (fresh.length && history[e.id]?.length) celebration.value = { kind: 'badge', badge: fresh[0] };
   else if (rec && !before) { burst(el, 46); toast(`New best on ${name}, up ${rec.gain}%`, { star: true }); }
   if (ex.every((x) => workSets(x).length >= suggest(x, history, date, u).sets)) rest.value = null;
-  else if (date === now && !day.done && set.t !== 'warmup') { const total = exInfo(e).eq === 'barbell' ? 150 : 90; rest.value = { end: Date.now() + total * 1000, total }; }
+  else if (date === now && !day.done && set.t !== 'warmup') { const total = isBar(exInfo(e).eq) ? 150 : 90; rest.value = { end: Date.now() + total * 1000, total }; }
   return true;
 }

@@ -5,7 +5,7 @@ import { computed, effect, signal } from '@preact/signals';
 import { applyOp, buildHistory, exerciseList, setCount, suggest, withOps } from '../shared/logic.js';
 import { exInfo } from '../shared/catalog.js';
 import { api, hasServer } from './api.js';
-import { blankDay, crewData, cursor, days, hooks, loadCrew, me, plan, saveDay, session, today, toast, units } from './store.js';
+import { blankDay, crewData, crews, cursor, days, hooks, loadCrew, me, plan, saveDay, session, today, toast, units } from './store.js';
 import { commit, logSet, setId } from './log.js';
 import { go, route } from './ui.jsx';
 import { burst } from './confetti.js';
@@ -19,7 +19,7 @@ export const mates = computed(() => (live.value?.people || []).filter((p) => p.i
 // Sessions in your crew that you could join
 export const openSessions = computed(() => {
   const c = crewData.value, by = {};
-  if (!c?.live || !me.value.crew) return [];
+  if (!c?.live) return [];
   for (const m of c.live) if (m.u !== me.value.id && m.id !== live.value?.id) (by[m.id] ||= []).push(c.people.find((p) => p.id === m.u)?.name || 'A friend');
   return Object.entries(by).map(([id, names]) => ({ id, names }));
 });
@@ -72,7 +72,7 @@ function take(v) {
   for (const p of before.people) if (p.id !== me.value.id && !v.people.some((x) => x.id === p.id)) toast(`${p.name} left.`);
 }
 export async function poll() {
-  if (polling || !session.value || !me.value.crew || !hasServer) return;
+  if (polling || !session.value || !crews.value.length || !hasServer) return;
   polling = true; const g = gen;
   try { const v = await api('GET', `/live?cur=${cursor()}&tag=${tag}`); if (g === gen) take(v); } catch { /* try again on the next round */ } finally { polling = false; loop(); }
 }
@@ -100,10 +100,10 @@ effect(() => {
 });
 
 /* ---------- joining, leaving, logging for someone ---------- */
-export async function startLive(join) {
+export async function startLive(join, crew) {
   const date = today.value;
   gen++; out = []; tag = ''; sentCard = '';
-  const v = await api('POST', '/live', { join, date, card: myCard(date), cur: cursor() });
+  const v = await api('POST', '/live', { join, crew, date, card: myCard(date), cur: cursor() });
   take(v); liveTab.value = null;
   // joining on a rest day: do what they are doing
   const theirs = v.people.find((p) => p.id !== me.value.id)?.card.focus;

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'preact/hooks';
 import { FOCUS } from '../shared/catalog.js';
 import { addDays, dow, exerciseList, monday, plannedFocus, setCount, suggest, targetText, weekStats, workSets, WEEKDAYS } from '../shared/logic.js';
 import { exInfo } from '../shared/catalog.js';
-import { blankDay, crewData, days, history, me, plan, saveDay, streak, today, units, week } from './store.js';
+import { blankDay, crewData, crews, days, history, me, plan, saveDay, streak, today, units, week } from './store.js';
 import { live, mates, nameList, openSessions } from './live.js';
 import { Daily } from './habits.jsx';
 import { Avatar, colorOf, go, Icon, niceDate, Plate, Star, WeekBar } from './ui.jsx';
@@ -127,8 +127,9 @@ export function barSlots(log, planned, since, date) {
 
 function CrewStrip() {
   const c = crewData.value;
-  if (!me.value.crew || !c?.people || c.people.length < 2) {
-    return me.value.crew && c ? <button class="strip" onClick={() => go('crew')}><span class="strip-text">You are the only one in {me.value.crew.name}. Invite someone.</span><Icon name="right" size={20} /></button>
+  const mine = crews.value;
+  if (!mine.length || !c?.people || c.people.length < 2) {
+    return mine.length && c ? <button class="strip" onClick={() => go('crew')}><span class="strip-text">You are the only one in {mine[0].name}. Invite someone.</span><Icon name="right" size={20} /></button>
       : <button class="strip" onClick={() => go('crew')}><span class="strip-text">Train with friends. Start a crew and see each other's week.</span><Icon name="right" size={20} /></button>;
   }
   const mates = c.people.filter((p) => p.id !== me.value.id).map((p) => ({ ...p, did: c.days.some((d) => d.u === p.id && d.date === p.today && d.done) }));
@@ -136,7 +137,7 @@ function CrewStrip() {
   return (
     <button class="strip" onClick={() => go('crew')}>
       <span class="strip-faces">{[...mates].sort((a, b) => b.did - a.did).slice(0, 5).map((p) => <span key={p.id} class={p.did ? 'did' : 'not'}><Avatar person={p} size={36} /></span>)}</span>
-      <span class="strip-text">{did.length === 0 ? 'Nobody in your crew has trained yet today. Go first?' : did.length === mates.length ? 'Your whole crew trained today.' : `${did.length > 2 ? `${did.slice(0, 2).map((p) => p.name).join(', ')} and ${did.length - 2} more` : did.map((p) => p.name).join(' and ')} trained today.`}</span>
+      <span class="strip-text">{did.length === 0 ? 'None of your friends have trained yet today. Go first?' : did.length === mates.length ? 'Everyone you train with trained today.' : `${did.length > 2 ? `${did.slice(0, 2).map((p) => p.name).join(', ')} and ${did.length - 2} more` : did.map((p) => p.name).join(' and ')} trained today.`}</span>
       <Icon name="right" size={20} />
     </button>
   );

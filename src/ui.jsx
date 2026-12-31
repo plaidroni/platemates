@@ -27,6 +27,7 @@ const P = {
   gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" /></>,
   bell: <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4" />,
   share: <path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 13v6.5h14V13" />,
+  sliders: <><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" /></>,
   swap: <path d="M4 8h14l-4-4M20 16H6l4 4" />, trash: <path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" />,
 };
 export const Icon = ({ name, size = 24 }) => (

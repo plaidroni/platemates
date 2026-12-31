@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { COLORS } from '../shared/catalog.js';
 import { hasLog } from '../shared/logic.js';
 import { api, deriveKey, hasServer } from './api.js';
-import { begin, days, me, session, setMe, signedIn, toast, today, tz, loadCrew } from './store.js';
+import { begin, crews, crewTab, days, me, session, setMe, signedIn, toast, today, tz, loadCrew } from './store.js';
 import { back, copy, Err, go, Icon, Plate, useAction, WeekBar } from './ui.jsx';
 
 const LOADED = ['red', 'violet', 'yellow', 'green'].map((color) => ({ done: true, color }));
@@ -89,15 +89,15 @@ export function SignIn({ reset }) {
 export function Join({ code }) {
   const [crew, setCrew] = useState(null), [error, setError] = useState('');
   useEffect(() => { api('GET', `/invite?code=${encodeURIComponent(code)}`).then(setCrew).catch((e) => setError(e.message)); }, [code]);
-  const act = useAction(async () => { const r = await api('POST', '/crew/join', { code }); pending.set(null); setMe(r.me); await loadCrew(); go('crew'); });
-  const current = me.value.crew;
+  const act = useAction(async () => { const r = await api('POST', '/crew/join', { code }); pending.set(null); setMe(r.me); crewTab.value = r.id; await loadCrew(); go('crew'); });
+  const already = !!session.value && crew && crews.value.some((c) => c.id === crew.id || c.code === code);
   return (
     <main class="welcome"><WeekBar big slots={LOADED} label="A loaded barbell" />
       {error ? <><h1>Invite not found</h1><p>{error}</p><button class="btn soft" onClick={() => go('')}>Go to the calendar</button></> : !crew ? <p class="quiet">Opening your invite</p> : <>
         <h1>Join {crew.name}</h1><p>{crew.people === 1 ? '1 person is' : `${crew.people} people are`} already training. They will see when you work out, and you choose if they see more.</p>
-        {session.value && current && current.code !== code && <p class="note">You can be in one crew at a time, so this moves you out of {current.name}.</p>}
+        {session.value && !already && crews.value.length > 0 && <p class="note">You stay in {crews.value.length === 1 ? crews.value[0].name : `your other ${crews.value.length} crews`} too.</p>}
         <Err>{act.error}</Err>
-        <div class="stack">{session.value ? <button class="btn main" disabled={act.busy} onClick={act.run}>Join crew</button>
+        <div class="stack">{already ? <button class="btn main" onClick={() => { crewTab.value = crew.id; go('crew'); }}>You are already in, open it</button> : session.value ? <button class="btn main" disabled={act.busy} onClick={act.run}>Join crew</button>
           : <><button class="btn main" onClick={() => { pending.set(code); go('signup'); }}>Create account and join</button><button class="btn soft" onClick={() => { pending.set(code); go('signin'); }}>I have an account</button></>}</div></>}
     </main>
   );
