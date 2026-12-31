@@ -9,7 +9,7 @@ let depth = 0;
 addEventListener('hashchange', () => {
   const next = parseRoute();
   const apply = () => { route.value = next; };
-  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && innerWidth < 960) document.startViewTransition(() => { apply(); return new Promise((r) => setTimeout(r)); });
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && innerWidth < 960) { const t = document.startViewTransition(() => { apply(); return new Promise((r) => setTimeout(r)); }); t.ready.catch(() => {}); t.finished.catch(() => {}); }
   else apply();
   scrollTo(0, 0);
 });

@@ -93,7 +93,7 @@ function Feed({ people, only }) {
       {items.map((d) => {
         const p = name[d.u], self = d.u === me.value.id, ago = diffDays(today.value, d.date), label = ago <= 0 ? 'Today' : ago === 1 ? 'Yesterday' : ago < 7 ? niceDate(d.date, { weekday: 'long' }) : niceDate(d.date, { month: 'long', day: 'numeric' });
         const head = label !== day ? <h2 class="feed-day">{(day = label)}</h2> : null;
-        const bits = [d.sets > 0 && `${d.sets} sets`, d.mins >= 5 && `${d.mins} minutes`, d.vol > 0 && `${fmtShort(toUnit(d.vol, u))} ${u}`].filter(Boolean).join(', ');
+        const bits = [d.sets > 0 && `${d.sets} ${d.sets === 1 ? 'set' : 'sets'}`, d.mins >= 5 && `${d.mins} minutes`, d.vol > 0 && `${fmtShort(toUnit(d.vol, u))} ${u}`].filter(Boolean).join(', ');
         return (
           <div key={`${d.u}${d.date}`}>{head}
             <article class="post">
