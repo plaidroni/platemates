@@ -25,7 +25,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       try {
-        const res = await fetch(request, { signal: AbortSignal.timeout(4000) });
+        // always ask the server, so a new version shows up on the next open and not ten minutes later
+        const res = await fetch(url.href, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
         if (res.ok) cache.put('./', res.clone());
         return res;
       } catch { return (await cache.match('./')) || Response.error(); }
