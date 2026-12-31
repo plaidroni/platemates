@@ -52,8 +52,12 @@ const domain = (await cf(`/accounts/${account}/workers/subdomain`)).result?.subd
 const url = (target || `https://${NAME}.${domain}.workers.dev`).replace(/^(?!https?:)/, 'https://').replace(/\/$/, '');
 
 // 5. Make sure it answers before the site starts pointing at it
-let up = false;
-for (let i = 0; i < 24 && !up; i++) { try { up = (await fetch(url, { signal: AbortSignal.timeout(5000) })).ok; } catch {} if (!up) await new Promise((r) => setTimeout(r, 5000)); }
-if (!up) stop(`The server was deployed to ${url} but is not answering yet. A first deploy can take a few minutes, so run this again shortly.`);
+// (the first address on a new Cloudflare account can take several minutes to start working)
+let up = false, why = '';
+for (const end = Date.now() + 10 * 60e3; !up && Date.now() < end;) {
+  try { const r = await fetch(url, { signal: AbortSignal.timeout(5000) }); up = r.ok; why = `HTTP ${r.status}`; } catch (e) { why = e.cause?.code || e.message; }
+  if (!up) { console.log(`Waiting for ${url} (${why})`); await new Promise((r) => setTimeout(r, 10000)); }
+}
+if (!up) stop(`The server was deployed to ${url} but did not answer within 10 minutes (${why}). Run this again shortly.`);
 console.log(`Server is live at ${url}`);
 output(url);
