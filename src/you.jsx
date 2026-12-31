@@ -1,0 +1,236 @@
+import { useMemo, useRef, useState } from 'preact/hooks';
+import { COLORS, FOCUS, SHARE_LEVELS, exInfo } from '../shared/catalog.js';
+import { badgeInfo, buildHistory, diffDays, e1rm, fmtNum, fmtShort, fmtSet, nextGoals, setCount, toUnit, volume, weekFor, withPlanVersion, WEEKDAYS } from '../shared/logic.js';
+import { API, api, deriveKey, hasServer } from './api.js';
+import { crewData, days, me, plan, session, setMe, setWidgetKey, signOut, signOutLocal, streak, syncState, today, toast, units, updateMe, widgetKey, loadCrew } from './store.js';
+import { back, Choice, copy, Err, go, Icon, niceDate, Plate, Sheet, useAction } from './ui.jsx';
+import { widgetScript } from './widget-script.js';
+import { shareInvite } from './crew.jsx';
+
+/* ---------- progress ---------- */
+export function YouPage() {
+  const u = units.value, log = days.value, hist = useMemo(() => buildHistory(log), [log]);
+  const done = Object.values(log).filter((d) => d.done && !d.deleted), vol = Object.values(log).reduce((n, d) => n + (d.deleted ? 0 : volume(d)), 0);
+  const lifts = Object.entries(hist).filter(([id]) => ['weight', 'body'].includes(info(id, log).kind)).sort((a, b) => b[1].length - a[1].length || (a[1].at(-1).date < b[1].at(-1).date ? 1 : -1));
+  const goals = nextGoals(log, plan.value, me.value.since, today.value, u);
+  const got = done.flatMap((d) => (d.badges || []).filter((b) => !b.startsWith('week')).map((b) => ({ ...badgeInfo(b, u), date: d.date, color: FOCUS[d.focus]?.color }))).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const [all, setAll] = useState(false);
+  return (
+    <div class="page you">
+      <header class="page-head"><h1>{me.value.name || 'You'}</h1><button class="iconbtn" aria-label="Settings" onClick={() => go('settings')}><Icon name="gear" /></button></header>
+      <dl class="facts">
+        <div><dd>{done.length}</dd><dt>{done.length === 1 ? 'workout' : 'workouts'}</dt></div>
+        <div><dd>{streak.value}</dd><dt>{streak.value === 1 ? 'week in a row' : 'weeks in a row'}</dt></div>
+        <div><dd>{fmtShort(toUnit(vol, u))}</dd><dt>{u} lifted</dt></div>
+      </dl>
+
+      <section><h2>Your lifts</h2>
+        {!lifts.length && <p class="note">Log a workout and each lift gets its own line here.</p>}
+        <ul class="lifts">{lifts.slice(0, all ? 99 : 6).map(([id, h]) => <Lift key={id} info={info(id, log)} h={h} u={u} />)}</ul>
+        {lifts.length > 6 && !all && <button class="textbtn" onClick={() => setAll(true)}>Show all {lifts.length} lifts</button>}
+      </section>
+
+      <section><h2>Next up</h2>
+        <ul class="goals">{goals.map((g) => <li key={g.id}><Plate color="blue" size={48} state="part" progress={g.at / g.of} /><div><strong>{g.title}</strong><span class="quiet">{g.label}</span></div></li>)}</ul>
+      </section>
+      {got.length > 0 && <section><h2>Milestones</h2>
+        <ul class="shelf">{got.map((b) => <li key={b.id}><Plate color={b.color} size={76}><strong class={String(b.big).length > 3 ? 'long' : ''}>{b.big}</strong></Plate><span>{b.title}</span><span class="quiet small">{niceDate(b.date, { month: 'short', day: 'numeric' })}</span></li>)}</ul>
+      </section>}
+    </div>
+  );
+}
+const info = (id, log) => { for (const d of Object.values(log)) for (const e of d.ex || []) if (e.id === id) return exInfo(e); return exInfo({ id }); };
+
+function Lift({ info: i, h, u }) {
+  const [open, setOpen] = useState(false);
+  const val = (s) => (i.kind === 'weight' ? toUnit(e1rm(s.w, s.r), u) : s.w ? toUnit(s.w, u) : s.r);
+  const pts = h.map((x) => ({ date: x.date, v: i.kind === 'weight' ? val(x.best) : x.best.score, best: x.best, sets: x.sets }));
+  const top = pts.reduce((a, p) => (p.v > a.v ? p : a), pts[0]), gain = pts.length > 1 ? Math.round((top.v / pts[0].v - 1) * 100) : 0;
+  return (
+    <li class="lift">
+      <button class="lift-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span class="lift-name"><strong>{i.name}</strong><span class="quiet">Best {fmtSet(i.kind, top.best, u)}{i.kind === 'weight' ? ` ${u}` : ' reps'}</span></span>
+        <Chart pts={pts.slice(-16)} spark />
+        <span class="lift-gain">{gain > 0 ? `+${gain}%` : pts.length > 1 ? '' : 'New'}</span>
+      </button>
+      {open && <div class="lift-more">
+        {pts.length > 1 && <><p class="quiet small">{i.kind === 'weight' ? `Estimated one-rep max, ${u}` : 'Best set'}</p><Chart pts={pts.slice(-40)} kind={i.kind} u={u} /></>}
+        <table><thead><tr><th>Date</th><th>Sets</th></tr></thead><tbody>{[...pts].reverse().slice(0, 6).map((p) => <tr key={p.date}><td>{niceDate(p.date, { month: 'short', day: 'numeric' })}</td><td>{p.sets.map((s) => fmtSet(i.kind, s, u)).join(', ')}</td></tr>)}</tbody></table>
+      </div>}
+    </li>
+  );
+}
+
+// Single-series trend line. Sparkline in the list, readable chart with a scrubber when opened.
+function Chart({ pts, spark, kind, u }) {
+  const [at, setAt] = useState(null), ref = useRef();
+  if (pts.length < 2) return spark ? <span class="spark" /> : null;
+  const W = spark ? 72 : 340, H = spark ? 28 : 150, L = spark ? 3 : 34, R = spark ? 5 : 12, T = spark ? 5 : 14, B = spark ? 5 : 22;
+  const vs = pts.map((p) => p.v), lo0 = Math.min(...vs), hi0 = Math.max(...vs), pad = Math.max((hi0 - lo0) * 0.15, hi0 * 0.02, 1), raw = (hi0 - lo0 + pad * 2) / 3;
+  const mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map((k) => k * mag).find((k) => k >= raw) || 1;
+  const lo = spark ? lo0 - pad : Math.max(0, Math.floor((lo0 - pad) / step) * step), hi = spark ? hi0 + pad : Math.ceil((hi0 + pad) / step) * step;
+  const span = diffDays(pts.at(-1).date, pts[0].date) || 1, x = (p) => L + (diffDays(p.date, pts[0].date) / span) * (W - L - R), y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p).toFixed(1)} ${y(p.v).toFixed(1)}`).join('');
+  if (spark) return <svg class="spark" viewBox={`0 0 ${W} ${H}`} aria-hidden="true"><path class="line" d={d} /><circle class="dot" cx={x(pts.at(-1))} cy={y(vs.at(-1))} r="3.5" /></svg>;
+  const ticks = []; for (let v = lo; v <= hi + 1e-6; v += step) ticks.push(Math.round(v * 100) / 100);
+  const cur = pts[at ?? pts.length - 1];
+  const scrub = (e) => { const r = ref.current.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W; let b = 0; pts.forEach((p, i) => { if (Math.abs(x(p) - px) < Math.abs(x(pts[b]) - px)) b = i; }); setAt(b); };
+  return (
+    <figure class="chart">
+      <figcaption><strong>{fmtNum(cur.v)}</strong> <span class="quiet">{niceDate(cur.date, { month: 'long', day: 'numeric' })}, from {fmtSet(kind, cur.best, u)}</span></figcaption>
+      <svg ref={ref} viewBox={`0 0 ${W} ${H}`} tabIndex="0" role="img" aria-label={`From ${fmtNum(vs[0])} to ${fmtNum(vs.at(-1))} over ${pts.length} sessions`} onPointerDown={scrub} onPointerMove={scrub} onPointerLeave={() => setAt(null)}
+        onKeyDown={(e) => { const k = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (k) { e.preventDefault(); setAt(Math.min(pts.length - 1, Math.max(0, (at ?? pts.length - 1) + k))); } }}>
+        {ticks.map((v) => <g key={v}><line class="grid" x1={L} x2={W - R} y1={y(v)} y2={y(v)} /><text x={L - 6} y={y(v) + 4} text-anchor="end">{fmtNum(v)}</text></g>)}
+        <text x={L} y={H - 4}>{niceDate(pts[0].date, { month: 'short', day: 'numeric' })}</text><text x={W - R} y={H - 4} text-anchor="end">{niceDate(pts.at(-1).date, { month: 'short', day: 'numeric' })}</text>
+        {at !== null && <line class="cross" x1={x(cur)} x2={x(cur)} y1={T} y2={H - B} />}
+        <path class="line" d={d} /><circle class="dot" cx={x(cur)} cy={y(cur.v)} r="5" />
+      </svg>
+    </figure>
+  );
+}
+
+/* ---------- settings ---------- */
+const SHARE_TEXT = {
+  checkins: ['Check-ins', 'Which days you trained, and what kind of workout. Nothing else.'],
+  highlights: ['Highlights', 'Also new bests as a percentage, sets, time and milestones. Never weights.'],
+  everything: ['Everything', 'Also the weights and reps of your best sets.'],
+};
+export function SettingsPage() {
+  const m = me.value, signed = !!session.value, [sheet, setSheet] = useState(null);
+  const save = async (p) => { try { await updateMe(p); } catch (e) { toast(e.message); } };
+  return (
+    <div class="page settings">
+      <header class="day-head"><button class="iconbtn" aria-label="Back" onClick={() => back('you')}><Icon name="left" /></button><h1>Settings</h1><span /></header>
+
+      {!signed && <div class="card stack"><p>Your workouts are only on this device. {hasServer ? 'Create an account to back them up and train with friends.' : ''}</p>{hasServer && <div class="row"><button class="btn main" onClick={() => go('signup')}>Create account</button><button class="btn soft" onClick={() => go('signin')}>Sign in</button></div>}</div>}
+
+      <section><h2>Your plan</h2>
+        <PlanRow week={weekFor(plan.value, today.value)} />
+        <button class="btn soft" onClick={() => setSheet('plan')}>Change plan</button>
+      </section>
+
+      <section><h2>You</h2>
+        <label class="field"><span>Name</span><input defaultValue={m.name} maxLength="24" placeholder="Your name" onChange={(e) => e.target.value.trim() && save({ name: e.target.value.trim() })} /></label>
+        <div class="field"><span>Your plate</span><div class="swatches" role="radiogroup" aria-label="Your plate color">{COLORS.map((c) => <button key={c} role="radio" aria-checked={m.color === c} aria-label={c} onClick={() => save({ color: c })}><Plate color={c} size={40} state={m.color === c ? 'done' : 'todo'} /></button>)}</div></div>
+        <div class="field"><span>Units</span><Choice label="Units" value={m.units} onChange={(units) => save({ units })} options={[['lb', 'Pounds'], ['kg', 'Kilograms']]} /></div>
+      </section>
+
+      {signed && <section><h2>What your crew sees</h2>
+        <div class="levels" role="radiogroup" aria-label="What your crew sees">{SHARE_LEVELS.map((l) => <button key={l} role="radio" aria-checked={m.share === l} onClick={() => save({ share: l })}><strong>{SHARE_TEXT[l][0]}</strong><span>{SHARE_TEXT[l][1]}</span></button>)}</div>
+        <p class="quiet small">Notes, bodyweight and how a workout felt are never shared. Only your crew can see you, and there is no search or public profile.</p>
+      </section>}
+
+      {signed && <section><h2>iPhone widget</h2><p>See today's exercises on your Home Screen.</p><button class="btn soft" onClick={() => setSheet('widget')}>Set up widget</button></section>}
+      {signed && m.crew && <CrewSettings />}
+
+      <section><h2>Your data</h2>
+        {signed && <p class="quiet">{syncState.value === 'offline' ? 'Offline. New workouts are saved here and sync later.' : syncState.value === 'saving' ? 'Saving' : 'Everything is saved to your account.'}</p>}
+        <div class="row wrap"><button class="btn soft" onClick={exportData}>Download my data</button>
+          {signed && <button class="btn soft" onClick={() => signOut().catch((e) => toast(e.message))}>Sign out</button>}
+          {signed && <button class="btn soft danger" onClick={() => setSheet('delete')}>Delete account</button>}</div>
+        {signed && <p class="quiet small">Signed in as {m.username}.</p>}
+      </section>
+      {sheet === 'plan' && <PlanSheet onClose={() => setSheet(null)} />}
+      {sheet === 'widget' && <WidgetSheet onClose={() => setSheet(null)} />}
+      {sheet === 'delete' && <DeleteSheet onClose={() => setSheet(null)} />}
+    </div>
+  );
+}
+const PlanRow = ({ week }) => <div class="planrow">{week.map((f, i) => <span key={i}><small>{WEEKDAYS[i].slice(0, 3)}</small><Plate color={f ? FOCUS[f].color : 'steel'} size={36} state={f ? 'done' : 'rest'} /><small>{f ? FOCUS[f].short : 'Rest'}</small></span>)}</div>;
+
+function exportData() {
+  const u = units.value, rows = [['date', 'workout', 'finished', 'exercise', 'set', 'type', `weight_${u}`, 'reps_or_seconds_or_minutes', 'reps_left', 'exercise_note', 'day_note', `bodyweight_${u}`]];
+  for (const d of Object.keys(days.value).sort()) {
+    const x = days.value[d]; if (x.deleted || !(x.done || setCount(x))) continue;
+    const base = [d, FOCUS[x.focus]?.name || '', x.done ? 'yes' : 'no'], tail = [x.note || '', x.bw ? toUnit(x.bw, u) : ''];
+    const sets = (x.ex || []).flatMap((e) => e.sets.map((s, i) => [...base, exInfo(e).name, i + 1, s.t || 'working', toUnit(s.w || 0, u), s.r, s.rir ?? '', e.note || '', ...tail]));
+    rows.push(...(sets.length ? sets : [[...base, '', '', '', '', '', '', '', ...tail]]));
+  }
+  const cell = (v) => { let s = String(v); if (/^[=+\-@]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = `platemates-${today.value}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function PlanSheet({ onClose }) {
+  const m = me.value, crew = m.crew, own = m.plan, [scope, setScope] = useState(crew && !own ? 'crew' : 'me');
+  const start = scope === 'crew' ? crew?.plan : m.plan || crew?.plan;
+  const [week, setWeek] = useState(() => [...weekFor(start, today.value)]);
+  const locked = scope === 'crew' && !crew?.owner;
+  const pickScope = (s) => { setScope(s); setWeek([...weekFor(s === 'crew' ? crew.plan : m.plan || crew?.plan, today.value)]); };
+  const save = useAction(async () => {
+    if (scope === 'crew') {
+      if (crew.owner) { const r = await api('PATCH', '/crew', { plan: withPlanVersion(crew.plan, week, today.value) }); setMe(r.me); }
+      if (own) await updateMe({ plan: null });
+      loadCrew();
+    } else await updateMe({ plan: withPlanVersion(m.plan || crew?.plan, week, today.value) });
+    toast('Plan saved.'); onClose();
+  });
+  return (
+    <Sheet title="Your week" onClose={onClose}>
+      {crew && <Choice label="Whose plan" value={scope} onChange={pickScope} options={[['crew', crew.owner ? 'Whole crew' : 'Same as crew'], ['me', 'Just me']]} />}
+      {locked && <p class="quiet">You follow the plan set by whoever runs {crew.name}.</p>}
+      <div class="plan">{week.map((f, i) => (
+        <label key={i}><Plate color={f ? FOCUS[f].color : 'steel'} size={34} state={f ? 'done' : 'rest'} /><span>{WEEKDAYS[i]}</span>
+          <select disabled={locked} value={f || ''} onChange={(e) => setWeek(week.map((x, j) => (j === i ? e.target.value || null : x)))}><option value="">Rest</option>{Object.entries(FOCUS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></label>
+      ))}</div>
+      <Err>{save.error}</Err>
+      <button class="btn main" disabled={save.busy} onClick={save.run}>Save plan</button>
+      <p class="quiet small">Applies from today. Earlier days keep the plan they had.</p>
+    </Sheet>
+  );
+}
+
+function WidgetSheet({ onClose }) {
+  const make = useAction(async () => { const r = await api('POST', '/widget-key', {}); setWidgetKey(r.key); setMe({ ...me.value, widget: true }); });
+  const off = useAction(async () => { await api('DELETE', '/widget-key', {}); setWidgetKey(null); setMe({ ...me.value, widget: false }); toast('Widget turned off.'); });
+  const key = widgetKey.value, app = `${location.origin}${location.pathname}`;
+  const cp = async (t, said) => toast((await copy(t)) ? said : 'Copying was blocked. Select the text and copy it by hand.');
+  return (
+    <Sheet title="iPhone widget" onClose={onClose}>
+      {!key ? <><p>{me.value.widget ? 'A widget key already exists on another device. Making a new one stops the old widget.' : 'The widget uses its own read-only key. It can show your tasks for the day, and it can never change anything.'}</p><Err>{make.error}</Err><button class="btn main" disabled={make.busy} onClick={make.run}>Make widget key</button></>
+        : <>
+          <ol class="steps">
+            <li><span>Install the free app <a href="https://apps.apple.com/app/scriptable/id1405459188" target="_blank" rel="noopener">Scriptable</a>.</span></li>
+            <li>Copy the script, then paste it into a new script in Scriptable.<button class="btn main" onClick={() => cp(widgetScript(API, key, app), 'Widget script copied.')}>Copy widget script</button></li>
+            <li>Add a Scriptable widget to your Home Screen, hold it, tap Edit Widget, and pick your script.</li>
+          </ol>
+          <details><summary>Building your own widget or Shortcut?</summary><p>This address returns today's tasks as JSON:</p><textarea class="code" readOnly rows="4" aria-label="Widget address" onFocus={(e) => e.target.select()} value={`${API}/widget?key=${key}`} /><button class="btn soft" onClick={() => cp(`${API}/widget?key=${key}`, 'Address copied.')}>Copy address</button></details>
+          <Err>{off.error || make.error}</Err>
+          <div class="row"><button class="textbtn" onClick={make.run}>Make a new key</button><button class="textbtn danger" onClick={off.run}>Turn off widget</button></div>
+        </>}
+    </Sheet>
+  );
+}
+
+function CrewSettings() {
+  const c = me.value.crew, [sure, setSure] = useState(false);
+  const act = useAction(async (fn) => { await fn(); });
+  const go1 = async (method, path, body, said) => { const r = await api(method, path, body); if (r.me) setMe(r.me); await loadCrew(); if (said) toast(said); };
+  return (
+    <section><h2>{c.name}</h2>
+      {c.owner && <label class="field"><span>Crew name</span><input defaultValue={c.name} maxLength="30" onChange={(e) => act.run(() => go1('PATCH', '/crew', { name: e.target.value }, 'Crew renamed.'))} /></label>}
+      <div class="row wrap"><button class="btn soft" onClick={shareInvite}><Icon name="share" size={18} />Invite</button>
+        {c.owner && <button class="btn soft" onClick={() => act.run(() => go1('PATCH', '/crew', { newCode: true }, 'New invite link made. The old one no longer works.'))}>New invite link</button>}
+        {c.owner && <People run={act.run} call={go1} />}
+        <button class="btn soft danger" onClick={() => (sure ? act.run(() => go1('POST', '/crew/leave', {}, 'You left the crew.')) : setSure(true))}>{sure ? 'Tap again to leave' : 'Leave crew'}</button></div>
+      <Err>{act.error}</Err>
+    </section>
+  );
+}
+
+function People({ run, call }) {
+  const [open, setOpen] = useState(false), [sure, setSure] = useState(null), mates = (crewData.value?.people || []).filter((p) => p.id !== me.value.id);
+  if (!mates.length) return null;
+  return <><button class="btn soft" onClick={() => setOpen(true)}>Manage people</button>{open && <Sheet title="People" onClose={() => setOpen(false)}><ul class="list">{mates.map((p) => <li key={p.id} class="row between"><span>{p.name}</span><button class="textbtn danger" onClick={() => (sure === p.id ? run(() => call('POST', '/crew/remove', { id: p.id }, `${p.name} was removed.`)) : setSure(p.id))}>{sure === p.id ? 'Tap again to remove' : 'Remove'}</button></li>)}</ul></Sheet>}</>;
+}
+
+function DeleteSheet({ onClose }) {
+  const [pw, setPw] = useState('');
+  const del = useAction(async () => { await api('DELETE', '/me', { key: await deriveKey(me.value.username, pw) }); signOutLocal(); go(''); });
+  return (
+    <Sheet title="Delete account" onClose={onClose}>
+      <form class="stack" onSubmit={(e) => { e.preventDefault(); del.run(); }}><p>This removes your account and every workout, right away and for good. Download your data first if you want to keep it.</p>
+        <label class="field"><span>Your password</span><input type="password" autocomplete="current-password" required value={pw} onInput={(e) => setPw(e.target.value)} /></label><Err>{del.error}</Err><button class="btn main danger" disabled={del.busy}>Delete account</button></form>
+    </Sheet>
+  );
+}

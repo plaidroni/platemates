@@ -1,0 +1,12 @@
+{
+  // The database id is filled in by scripts/deploy-server.mjs when deploying.
+  "name": "platemates",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "platemates", "database_id": "local", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["17 9 * * *"] }
+}

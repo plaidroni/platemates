@@ -1,0 +1,24 @@
+{
+  "name": "platemates",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:api": "wrangler d1 migrations apply platemates --local -c worker/wrangler.jsonc && wrangler dev -c worker/wrangler.jsonc --port 8787",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.js",
+    "seed": "node scripts/seed.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.2",
+    "@preact/signals": "^2.12.0",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
+  }
+}
