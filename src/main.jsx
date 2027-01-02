@@ -7,6 +7,8 @@ import { Icon, route, Star } from './ui.jsx';
 import { Home, MyCalendar } from './calendar.jsx';
 import { DayPage } from './day.jsx';
 import { CrewPage } from './crew.jsx';
+import { CheckIn, openQuestion } from './habits.jsx';
+import { ProgramPage } from './program.jsx';
 import { SkillsPage } from './skills.jsx';
 import { SettingsPage, YouPage } from './you.jsx';
 import { Join, SignIn, SignUp, Welcome } from './auth.jsx';
@@ -25,12 +27,13 @@ function App() {
   if (body) return <><div class="solo">{body}</div><Toasts /></>;
 
   const tab = page === 'crew' || page === 'skills' ? page : ['you', 'settings'].includes(page) ? 'you' : '';
-  const side = page === 'day' ? <DayPage date={arg} /> : page === 'crew' ? <CrewPage id={arg} /> : page === 'skills' ? <SkillsPage branch={arg} focus={arg2} /> : page === 'you' ? <YouPage /> : page === 'settings' ? <SettingsPage /> : <Home />;
+  const due = openQuestion() === 'today';
+  const side = page === 'day' ? <DayPage date={arg} /> : page === 'crew' ? <CrewPage id={arg} /> : page === 'skills' ? <SkillsPage branch={arg} focus={arg2} /> : page === 'program' ? <ProgramPage add={arg === 'add' ? arg2 : null} /> : page === 'you' ? <YouPage /> : page === 'settings' ? <SettingsPage /> : <Home />;
   const home = side.type === Home;
   return (
     <div class={`shell ${home ? 'is-home' : ''} ${page === 'day' ? 'is-day' : ''}`}>
-      <nav class="tabs" aria-label="Main">{TABS.map(([to, label, icon]) => <a key={to} href={`#/${to}`} aria-current={tab === to ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></a>)}</nav>
-      <div class="left"><MyCalendar selected={page === 'day' ? arg : null} /></div>
+      <nav class="tabs" aria-label="Main">{TABS.map(([to, label, icon]) => <a key={to} href={`#/${to}`} aria-current={tab === to ? 'page' : undefined}><Icon name={icon} /><span>{label}</span>{due && !to && <b class="dot" aria-label="Creatine not checked off" />}</a>)}</nav>
+      <div class="left"><CheckIn /><MyCalendar selected={page === 'day' ? arg : null} /></div>
       <main class="right">{side}</main>
       <Celebration /><Toasts />
     </div>
@@ -45,3 +48,4 @@ function Toasts() {
 
 render(<App />, document.getElementById('app'));
 if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data === 'home') { location.hash = '/'; scrollTo(0, 0); } });

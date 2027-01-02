@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from 'preact/hooks';
 import { COLORS, FOCUS, SHARE_LEVELS, exInfo } from '../shared/catalog.js';
 import { badgeInfo, buildHistory, diffDays, e1rm, fmtGoal, fmtNum, fmtShort, fmtSet, nextGoals, setCount, toUnit, volume, weekFor, withPlanVersion, WEEKDAYS } from '../shared/logic.js';
 import { API, api, deriveKey, hasServer } from './api.js';
-import { crewData, crews, days, me, plan, planCrew, session, setMe, setWidgetKey, signOut, signOutLocal, streak, syncState, today, toast, units, updateMe, widgetKey, loadCrew } from './store.js';
+import { blockAt, blockInfo } from '../shared/blocks.js';
+import { basePlan, blocks, crewData, crews, days, me, plan, planCrew, session, setMe, setWidgetKey, signOut, signOutLocal, streak, syncState, today, toast, units, updateMe, widgetKey, loadCrew } from './store.js';
 import { back, Choice, copy, Err, go, Icon, niceDate, Plate, Sheet, useAction } from './ui.jsx';
 import { widgetScript } from './widget-script.js';
 import { shareInvite } from './crew.jsx';
@@ -12,7 +13,7 @@ import { HabitSheet } from './habits.jsx';
 export function YouPage() {
   const u = units.value, log = days.value, hist = useMemo(() => buildHistory(log), [log]);
   const done = Object.values(log).filter((d) => d.done && !d.deleted), vol = Object.values(log).reduce((n, d) => n + (d.deleted ? 0 : volume(d)), 0);
-  const lifts = Object.entries(hist).filter(([id]) => ['weight', 'body'].includes(info(id, log).kind)).sort((a, b) => b[1].length - a[1].length || (a[1].at(-1).date < b[1].at(-1).date ? 1 : -1));
+  const lifts = Object.entries(hist).filter(([id]) => ['weight', 'body', 'assist'].includes(info(id, log).kind)).sort((a, b) => b[1].length - a[1].length || (a[1].at(-1).date < b[1].at(-1).date ? 1 : -1));
   const goals = nextGoals(log, plan.value, me.value.since, today.value, u);
   const got = done.flatMap((d) => (d.badges || []).filter((b) => !b.startsWith('week')).map((b) => ({ ...badgeInfo(b, u), date: d.date, color: FOCUS[d.focus]?.color }))).sort((a, b) => (a.date < b.date ? 1 : -1));
   const [all, setAll] = useState(false);
@@ -45,32 +46,36 @@ const info = (id, log) => { for (const d of Object.values(log)) for (const e of 
 function Lift({ info: i, h, u }) {
   const [open, setOpen] = useState(false);
   const val = (s) => (i.kind === 'weight' ? toUnit(e1rm(s.w, s.r), u) : s.w ? toUnit(s.w, u) : s.r);
-  const pts = h.map((x) => ({ date: x.date, v: i.kind === 'weight' ? val(x.best) : x.best.score, best: x.best, sets: x.sets }));
-  const top = pts.reduce((a, p) => (p.v > a.v ? p : a), pts[0]), gain = pts.length > 1 ? Math.round((top.v / pts[0].v - 1) * 100) : 0;
+  const help = i.kind === 'assist', noted = help ? h.filter((x) => x.best.w > 0) : h; // assisted: only days where the help was written down
+  const pts = (noted.length ? noted : h).map((x) => ({ date: x.date, v: i.kind === 'weight' ? val(x.best) : help ? toUnit(x.best.w || 0, u) : x.best.score, best: x.best, sets: x.sets }));
+  const top = pts.reduce((a, p) => (p.best.score > a.best.score ? p : a), pts[0]), less = help ? Math.round((pts[0].v - top.v) * 10) / 10 : 0, gain = pts.length > 1 ? Math.round((top.v / pts[0].v - 1) * 100) : 0;
   return (
     <li class="lift">
       <button class="lift-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span class="lift-name"><strong>{i.name}</strong><span class="quiet">Best {fmtSet(i.kind, top.best, u)}{i.kind === 'weight' ? ` ${u}` : ' reps'}</span></span>
-        <Chart pts={pts.slice(-16)} spark />
-        <span class="lift-gain">{gain > 0 ? `+${gain}%` : pts.length > 1 ? '' : 'New'}</span>
+        <span class="lift-name"><strong>{i.name}</strong><span class="quiet">Best {fmtSet(i.kind, top.best, u)}{i.kind === 'weight' ? ` ${u}` : i.kind === 'body' ? ' reps' : ''}</span></span>
+        <Chart pts={pts.slice(-16)} spark flip={help} />
+        <span class="lift-gain">{help ? (less > 0 ? `−${fmtNum(less)} ${u}` : pts.length > 1 ? '' : 'New') : gain > 0 ? `+${gain}%` : pts.length > 1 ? '' : 'New'}</span>
       </button>
       {open && <div class="lift-more">
-        {pts.length > 1 && <><p class="quiet small">{i.kind === 'weight' ? `Estimated one-rep max, ${u}` : 'Best set'}</p><Chart pts={pts.slice(-40)} kind={i.kind} u={u} /></>}
-        <table><thead><tr><th>Date</th><th>Sets</th></tr></thead><tbody>{[...pts].reverse().slice(0, 6).map((p) => <tr key={p.date}><td>{niceDate(p.date, { month: 'short', day: 'numeric' })}</td><td>{p.sets.map((s) => fmtSet(i.kind, s, u)).join(', ')}</td></tr>)}</tbody></table>
+        {pts.length > 1 && <><p class="quiet small">{i.kind === 'weight' ? `Estimated one-rep max, ${u}` : help ? `Help needed, ${u}. Higher on the chart means less help.` : 'Best set'}</p><Chart pts={pts.slice(-40)} kind={i.kind} u={u} flip={help} /></>}
+        <table><thead><tr><th>Date</th><th>Sets</th></tr></thead><tbody>{[...pts].reverse().slice(0, 6).map((p) => <tr key={p.date}><td>{niceDate(p.date, { month: 'short', day: 'numeric' })}</td><td>{help ? setsText(p.sets, u) : p.sets.map((s) => fmtSet(i.kind, s, u)).join(', ')}</td></tr>)}</tbody></table>
       </div>}
     </li>
   );
 }
 
 // Single-series trend line. Sparkline in the list, readable chart with a scrubber when opened.
-function Chart({ pts, spark, kind, u }) {
+// 8, 8, 7 with 60 lb help, grouped when the help stayed the same
+const setsText = (sets, u) => { const out = []; for (const s of sets) { const g = out.at(-1); if (g && Math.abs((g.w || 0) - (s.w || 0)) < 0.1) g.r.push(s.r); else out.push({ w: s.w, r: [s.r] }); } return out.map((g) => g.r.join(', ') + (g.w ? ` with ${fmtNum(Math.round(toUnit(g.w, u) * 10) / 10)} ${u} help` : '')).join(', then '); };
+// flip puts low numbers at the top, for assisted moves where less is better.
+function Chart({ pts, spark, kind, u, flip }) {
   const [at, setAt] = useState(null), ref = useRef();
   if (pts.length < 2) return spark ? <span class="spark" /> : null;
   const W = spark ? 72 : 340, H = spark ? 28 : 150, L = spark ? 3 : 34, R = spark ? 5 : 12, T = spark ? 5 : 14, B = spark ? 5 : 22;
   const vs = pts.map((p) => p.v), lo0 = Math.min(...vs), hi0 = Math.max(...vs), pad = Math.max((hi0 - lo0) * 0.15, hi0 * 0.02, 1), raw = (hi0 - lo0 + pad * 2) / 3;
   const mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map((k) => k * mag).find((k) => k >= raw) || 1;
   const lo = spark ? lo0 - pad : Math.max(0, Math.floor((lo0 - pad) / step) * step), hi = spark ? hi0 + pad : Math.ceil((hi0 + pad) / step) * step;
-  const span = diffDays(pts.at(-1).date, pts[0].date) || 1, x = (p) => L + (diffDays(p.date, pts[0].date) / span) * (W - L - R), y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const span = diffDays(pts.at(-1).date, pts[0].date) || 1, x = (p) => L + (diffDays(p.date, pts[0].date) / span) * (W - L - R), y = (v) => T + (flip ? (v - lo) / (hi - lo) : 1 - (v - lo) / (hi - lo)) * (H - T - B);
   const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p).toFixed(1)} ${y(p.v).toFixed(1)}`).join('');
   if (spark) return <svg class="spark" viewBox={`0 0 ${W} ${H}`} aria-hidden="true"><path class="line" d={d} /><circle class="dot" cx={x(pts.at(-1))} cy={y(vs.at(-1))} r="3.5" /></svg>;
   const ticks = []; for (let v = lo; v <= hi + 1e-6; v += step) ticks.push(Math.round(v * 100) / 100);
@@ -106,8 +111,9 @@ export function SettingsPage() {
       {!signed && <div class="card stack"><p>Your workouts are only on this device. {hasServer ? 'Create an account to back them up and train with friends.' : ''}</p>{hasServer && <div class="row"><button class="btn main" onClick={() => go('signup')}>Create account</button><button class="btn soft" onClick={() => go('signin')}>Sign in</button></div>}</div>}
 
       <section><h2>Your plan</h2>
-        <PlanRow week={weekFor(plan.value, today.value)} />
-        <button class="btn soft" onClick={() => setSheet('plan')}>Change plan</button>
+        <PlanRow week={weekFor(basePlan.value, today.value)} />
+        <div class="row wrap"><button class="btn soft" onClick={() => setSheet('plan')}>Change plan</button><button class="btn soft" onClick={() => go('program')}>Training blocks</button></div>
+        {blockAt(blocks.value, today.value) && <p class="quiet small">This is your normal week. Right now you are in a block: {blockInfo(blockAt(blocks.value, today.value)).name}.</p>}
       </section>
 
       <section><h2>You</h2>
@@ -145,7 +151,7 @@ function exportData() {
   for (const d of Object.keys(days.value).sort()) {
     const x = days.value[d]; if (x.deleted || !(x.done || setCount(x))) continue;
     const base = [d, FOCUS[x.focus]?.name || '', x.done ? 'yes' : 'no'], tail = [x.note || '', x.bw ? toUnit(x.bw, u) : ''];
-    const sets = (x.ex || []).flatMap((e) => e.sets.map((s, i) => [...base, exInfo(e).name, i + 1, s.t || 'working', toUnit(s.w || 0, u), s.lr ? `${s.lr[0]} left ${s.lr[1]} right` : s.r, s.rir ?? '', (e.gear || []).join(' '), e.note || '', ...tail]));
+    const sets = (x.ex || []).flatMap((e) => e.sets.map((s, i) => [...base, exInfo(e).name, i + 1, s.t || 'working', (exInfo(e).kind === 'assist' ? -1 : 1) * toUnit(s.w || 0, u), s.lr ? `${s.lr[0]} left ${s.lr[1]} right` : s.r, s.rir ?? '', (e.gear || []).join(' '), e.note || '', ...tail]));
     rows.push(...(sets.length ? sets : [[...base, '', '', '', '', '', '', '', '', ...tail]]));
   }
   const cell = (v) => { let s = String(v); if (/^[=+\-@]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
@@ -155,7 +161,7 @@ function exportData() {
 
 function PlanSheet({ onClose }) {
   const m = me.value, list = crews.value, own = m.plan, [scope, setScope] = useState(own || !planCrew.value ? 'me' : planCrew.value.id);
-  const crew = list.find((c) => c.id === scope), planFor = (id) => weekFor(id === 'me' ? plan.value : list.find((c) => c.id === id).plan, today.value);
+  const crew = list.find((c) => c.id === scope), planFor = (id) => weekFor(id === 'me' ? basePlan.value : list.find((c) => c.id === id).plan, today.value);
   const [week, setWeek] = useState(() => [...planFor(scope)]);
   const locked = !!crew && !crew.owner;
   const pickScope = (id) => { setScope(id); setWeek([...planFor(id)]); };
@@ -164,7 +170,7 @@ function PlanSheet({ onClose }) {
       if (crew.owner) { const r = await api('PATCH', '/crew', { id: crew.id, plan: withPlanVersion(crew.plan, week, today.value) }); setMe(r.me); }
       if (own || planCrew.value?.id !== crew.id) await updateMe({ plan: null, follow: crew.id });
       loadCrew();
-    } else await updateMe({ plan: withPlanVersion(plan.value, week, today.value) });
+    } else await updateMe({ plan: withPlanVersion(basePlan.value, week, today.value) });
     toast('Plan saved.'); onClose();
   });
   return (

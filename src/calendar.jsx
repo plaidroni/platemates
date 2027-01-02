@@ -1,16 +1,18 @@
 import { useMemo, useRef, useState } from 'preact/hooks';
 import { FOCUS } from '../shared/catalog.js';
-import { addDays, dow, exerciseList, monday, plannedFocus, setCount, suggest, targetText, weekStats, workSets, WEEKDAYS } from '../shared/logic.js';
+import { addDays, dow, monday, plannedFocus, setCount, suggest, targetText, weekStats, workSets, WEEKDAYS } from '../shared/logic.js';
 import { exInfo } from '../shared/catalog.js';
-import { blankDay, crewData, crews, days, history, me, plan, saveDay, streak, today, units, week } from './store.js';
+import { blockEnd, blockInfo, blockWeekNo, phaseOf } from '../shared/blocks.js';
+import { blankDay, blocks, crewData, crews, days, history, me, plan, planList, saveDay, streak, today, units, week } from './store.js';
 import { live, mates, nameList, openSessions } from './live.js';
 import { Daily } from './habits.jsx';
+import { BlockStrip } from './program.jsx';
 import { Avatar, colorOf, go, Icon, niceDate, Plate, Star, WeekBar } from './ui.jsx';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // Each week is a barbell. Workouts are plates, rest days are bare bar.
-export function Calendar({ log, planned, since, now, onPick, compact, selected }) {
+export function Calendar({ log, planned, since, now, onPick, compact, selected, blocks: list = [] }) {
   const [ym, setYm] = useState(() => now.slice(0, 7));
   const [dir, setDir] = useState(0);
   const touch = useRef(null);
@@ -35,10 +37,12 @@ export function Calendar({ log, planned, since, now, onPick, compact, selected }
       </header>
       <div class="cal-days" aria-hidden="true">{WEEKDAYS.map((d) => <span key={d}>{d.slice(0, 3)}</span>)}</div>
       <div class={`cal-body ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}`} key={ym}>
-        {weeks.map((w) => {
+        {weeks.map((w, i) => {
           const st = weekStats(log, planned, since, w[0]), full = st.complete;
+          const b = list.find((x) => x.start <= w[0] && w[0] <= blockEnd(x) && x.key !== 'normal'), info = b && blockInfo(b), n = b && blockWeekNo(b, w[0]), thisWeek = w[0] <= now && now <= w[6];
           return (
-            <div class={`cal-week ${full ? 'full' : ''}`} key={w[0]}>
+            <div class={`cal-week ${full ? 'full' : ''} ${b ? `in-block c-${info.color}` : ''} ${b && n === 1 ? 'first' : ''} ${b && n === b.weeks ? 'last' : ''}`} key={w[0]}>
+              {b && (n === 1 || i === 0 || thisWeek) && <button class="cal-block" onClick={() => go('program')}><strong>{info.name}</strong><span>{thisWeek ? `week ${n} of ${b.weeks}, ${phaseOf(b, n).toLowerCase()}` : n === 1 ? `${b.weeks} ${b.weeks === 1 ? 'week' : 'weeks'}` : `week ${n} of ${b.weeks}`}</span></button>}
               {w.map((d) => <Cell key={d} d={d} day={log[d]} planned={planned} since={since} now={now} out={d.slice(0, 7) !== ym} onPick={onPick} selected={selected === d} />)}
             </div>
           );
@@ -54,7 +58,7 @@ function Cell({ d, day, planned, since, now, out, onPick, selected }) {
   const sets = live ? (live.sets ?? setCount(live)) : 0, started = !!live && !live.done && sets > 0;
   const past = d < now, before = d < since;
   const state = live?.done ? 'done' : started ? 'part' : !f ? 'rest' : before && !live ? 'before' : past ? 'missed' : 'todo';
-  const goal = started && live.ex ? live.ex.reduce((n, e) => n + Math.max(exInfo(e).sets, workSets(e).length), 0) || 1 : 2;
+  const goal = started && live.ex ? live.ex.reduce((n, e) => n + Math.max(e.n || exInfo(e).sets, workSets(e).length), 0) || 1 : 2;
   const star = !!live?.done && (live.prs?.length > 0);
   const words = { done: 'done', part: 'in progress', rest: '', missed: 'not done', todo: 'planned', before: 'before you joined' }[state];
   const Tag = onPick ? 'button' : 'div';
@@ -69,10 +73,10 @@ function Cell({ d, day, planned, since, now, out, onPick, selected }) {
 }
 
 /* ---------- home ---------- */
-export const MyCalendar = ({ selected }) => <Calendar log={days.value} planned={plan.value} since={me.value.since} now={today.value} selected={selected} onPick={(d) => go(`day/${d}`)} />;
+export const MyCalendar = ({ selected }) => <Calendar log={days.value} planned={plan.value} since={me.value.since} now={today.value} blocks={blocks.value} selected={selected} onPick={(d) => go(`day/${d}`)} />;
 
 export function Home() {
-  return <div class="home"><LiveStrip /><TodayPanel /><Daily /><CrewStrip /></div>;
+  return <div class="home"><LiveStrip /><TodayPanel /><Daily /><BlockStrip /><CrewStrip /></div>;
 }
 
 // Someone in your crew is training right now
@@ -112,7 +116,7 @@ function TodayPanel() {
       )}
       {day.done && <button class="btn soft" onClick={() => go(`day/${date}`)}>See your log</button>}
       {!f && !day.done && (missed
-        ? <><p>You still have {FOCUS[missed].name.toLowerCase()} open from this week. Do it today and the week stays whole.</p><button class="btn main" onClick={() => { saveDay(date, { focus: missed, ex: exerciseList(missed, days.value, date) }); go(`day/${date}`); }}>Do {FOCUS[missed].name.toLowerCase()} today</button></>
+        ? <><p>You still have {FOCUS[missed].name.toLowerCase()} open from this week. Do it today and the week stays whole.</p><button class="btn main" onClick={() => { saveDay(date, { focus: missed, ex: planList(missed, date) }); go(`day/${date}`); }}>Do {FOCUS[missed].name.toLowerCase()} today</button></>
         : <>{next && <p>Next up is {FOCUS[next.n].name.toLowerCase()} on {WEEKDAYS[dow(next.d)]}.</p>}<button class="btn soft" onClick={() => go(`day/${date}`)}>Train anyway</button></>)}
     </section>
   );

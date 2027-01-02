@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { FOCUS, GEAR, exInfo } from '../shared/catalog.js';
 import {
-  barWeight, buildHistory, exerciseList, fmtNum, fmtSet, fmtShort, fromUnit, isBar, isDate, loadBar, newBadges,
+  barWeight, buildHistory, fmtNum, fmtSet, fmtShort, fromUnit, gainText, isBar, isDate, loadBar, newBadges,
   plannedFocus, recordFor, setCount, suggest, targetText, toUnit, volume, weekStats, workSets,
 } from '../shared/logic.js';
-import { blankDay, celebration, clearDay, crewData, crews, crewTab, days, loadCrew, me, plan, saveDay, session, today, units } from './store.js';
+import { blankDay, blocks, celebration, clearDay, crewData, crews, crewTab, days, loadCrew, me, plan, planList, saveDay, session, today, units } from './store.js';
+import { blockAt, blockInfo, blockWeekNo } from '../shared/blocks.js';
 import { commit, letSleep, logSet, openNext, rest } from './log.js';
 import { leaveLive, live, liveTab, mates, nameList, nameOf, newSet, openSessions, progressOf, sendOp, startLive, tipOf, viewOf, wrapUp } from './live.js';
 import { Avatar, back, BarEnd, Choice, colorOf, Err, go, Icon, niceDate, Plate, Sheet, Star, Stepper, useAction } from './ui.jsx';
@@ -45,7 +46,7 @@ function Day({ date }) {
   const pick = (focus) => {
     setSheet(null);
     const kept = day.ex.filter((e) => e.sets?.length);
-    const ex = focus ? [...kept, ...exerciseList(focus, days.value, date).filter((e) => !kept.some((k) => k.id === e.id))] : kept;
+    const ex = focus ? [...kept, ...planList(focus, date).filter((e) => !kept.some((k) => k.id === e.id))] : kept;
     saveDay(date, { focus, ex }); setOpen(ex.find((e) => !e.sets.length)?.id ?? null);
   };
   useAdvance(day.ex, openId, setOpen, (e) => suggest(e, history, date, u).sets);
@@ -62,14 +63,14 @@ function Day({ date }) {
   };
 
   const sets = setCount(day), goalSets = day.ex.reduce((n, e) => n + suggest(e, history, date, u).sets, 0);
-  const title = f ? f.name : 'Rest day';
+  const title = f ? f.name : 'Rest day', found = blockAt(blocks.value, date), block = found?.key === 'normal' ? null : found;
   const inLive = date === now && !!live.value, mate = inLive && mates.value.find((p) => p.id === liveTab.value);
   if (mate) return <MateDay key={mate.id} p={mate} u={u} />;
   return (
     <div class={`day c-${f ? f.color : 'steel'}`}>
       <header class="day-head">
         <button class="iconbtn" aria-label="Back" onClick={() => back()}><Icon name="left" /></button>
-        <div><h1>{title}</h1><p class="quiet">{date === now ? 'Today' : niceDate(date)}</p></div>
+        <div><h1>{title}</h1><p class="quiet">{date === now ? 'Today' : niceDate(date)}{block && `, ${blockInfo(block).name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())} week ${blockWeekNo(block, date)} of ${block.weeks}`}</p></div>
         <button class="textbtn" onClick={() => setSheet('swap')}>Change</button>
       </header>
       {date === now && <Together done={day.done} />}
@@ -81,7 +82,7 @@ function Day({ date }) {
       {f && (
         <ol class="exs">
           {day.ex.map((e) => (
-            <Exercise key={e.id} e={e} open={openId === e.id} locked={future} tip={suggest(e, history, date, u)} rec={recordFor(e, history)} u={u}
+            <Exercise key={e.id} e={e} open={openId === e.id} locked={future} tip={suggest(e, history, date, u)} rec={recordFor(e, history)} u={u} block={block}
               onToggle={() => setOpen(openId === e.id ? null : e.id)} onLog={(s, el) => logSet(date, e, s, { el })}
               onSave={(at, s) => save(change(e.id, { sets: e.sets.map((x, i) => (i === at ? { ...s, i: x.i, at: x.at } : x)) }))} onDelete={(at) => save(change(e.id, { sets: e.sets.filter((_, i) => i !== at) }))} onNote={(note) => save(change(e.id, { note }))}
               onRemove={() => { save(day.ex.filter((x) => x.id !== e.id)); setOpen(null); }} onSwap={() => setSheet({ swap: e.id })} onOptions={() => setSheet({ options: e })} />
@@ -129,7 +130,7 @@ function RestDay({ date, future, onPick, more }) {
 
 /* ---------- one exercise ---------- */
 // mate: the person you are logging for, when it is not your own log
-function Exercise({ e, open, locked, tip, rec, u, mate, onToggle, onLog, onSave, onDelete, onNote, onRemove, onSwap, onOptions }) {
+function Exercise({ e, open, locked, tip, rec, u, mate, block, onToggle, onLog, onSave, onDelete, onNote, onRemove, onSwap, onOptions }) {
   const info = exInfo(e), n = workSets(e).length, complete = n >= tip.sets, mine = me.value.id;
   const [editKey, setEditing] = useState(null), [menu, setMenu] = useState(false);
   // sets can change under you while training together, so follow the set and not its position
@@ -142,7 +143,7 @@ function Exercise({ e, open, locked, tip, rec, u, mate, onToggle, onLog, onSave,
     <li class={`ex ${open ? 'open' : ''} ${complete ? 'complete' : ''}`} ref={ref}>
       <button class="ex-head" aria-expanded={open} onClick={onToggle}>
         <Plate color="focus" size={34} state={complete ? 'done' : n ? 'part' : 'todo'} progress={n / tip.sets}>{complete ? <Icon name="check" size={13} /> : ''}</Plate>
-        <span class="ex-name">{info.title || info.name}{rec && <Star />}{info.detail && <small>{info.detail}</small>}</span>
+        <span class="ex-name">{info.title || info.name}{rec && <Star />}{info.detail && <small>{info.detail}</small>}{e.b && block && <small class="from-block">{blockInfo(block).name}</small>}</span>
         <span class="ex-sum">{n ? <>{n}<span class="quiet"> of {Math.max(tip.sets, n)}</span></> : <span class="quiet">{targetText(info, tip, u)}</span>}</span>
       </button>
       {(open || e.sets.length > 0) && e.sets.length > 0 && (
@@ -178,15 +179,16 @@ function Composer({ info, u, tip, last, editing, index, mate, onLog, onSave, onD
   const [w, setW] = useState(toUnit(seed.w || 0, u)), [r, setR] = useState(seed.r || 0), [d, setD] = useState(seed.d ? Math.round((u === 'lb' ? seed.d / 1.609344 : seed.d) * 100) / 100 : 0);
   const [type, setType] = useState(editing?.t || 'work'), [lr, setLr] = useState(info.uni && editing?.lr ? editing.lr : null), [rir, setRir] = useState(editing?.rir ?? null), [showAdded, setAdded] = useState((seed.w || 0) > 0);
   const btn = useRef(), kind = info.kind;
-  const make = () => ({ w: kind === 'weight' || (kind === 'body' && showAdded) ? fromUnit(w, u) : 0, r: lr ? Math.min(...lr) : r, ...(lr && lr[0] !== lr[1] && { lr }), ...(type !== 'work' && { t: type }), ...(type === 'fail' ? { rir: 0 } : rir !== null && type !== 'warmup' && { rir }), ...(kind === 'cardio' && d > 0 && { d: u === 'lb' ? d * 1.609344 : d }) });
+  const make = () => ({ w: kind === 'weight' || kind === 'assist' || (kind === 'body' && showAdded) ? fromUnit(w, u) : 0, r: lr ? Math.min(...lr) : r, ...(lr && lr[0] !== lr[1] && { lr }), ...(type !== 'work' && { t: type }), ...(type === 'fail' ? { rir: 0 } : rir !== null && type !== 'warmup' && { rir }), ...(kind === 'cardio' && d > 0 && { d: u === 'lb' ? d * 1.609344 : d }) });
   const bar = isBar(info.eq) ? loadBar(fromUnit(w, u), u, info.eq) : null, each = info.uni ? ' a side' : '';
   const ok = lr ? Math.max(...lr) > 0 && Math.min(...lr) >= 0 : r > 0;
   return (
     <form class="composer" onSubmit={(e) => { e.preventDefault(); if (!ok) return; document.activeElement?.blur?.(); if (editing) onSave(make()); else { onLog(make(), btn.current); setRir(null); if (lr) { setR(Math.min(...lr) || r); setLr(null); } if (type === 'warmup') { setType('work'); setW(toUnit(tip.w, u)); setR(tip.r); } } }}>
+      {kind === 'assist' && !last && <p class="quiet small">Help is the weight the machine takes off you. Less help means you are getting stronger.</p>}
       {bar && <div class="barrow"><BarEnd plates={bar.plates} unit={u} /><span class="quiet">{bar.plates.length ? `${bar.plates.map(fmtNum).join(' + ')} per side` : 'Just the bar'}</span></div>}
       <div class="dials">
-        {(kind === 'weight' || (kind === 'body' && showAdded)) && <Stepper label={kind === 'body' ? `Added ${u}` : 'Weight'} suffix={kind === 'body' ? `${u} added` : u} value={w} onChange={setW} step={u === 'lb' ? 5 : info.eq === 'dumbbell' ? 1 : info.eq === 'kettlebell' ? 2 : 2.5} decimal />}
-        {(kind === 'weight' || kind === 'body') && !lr && <Stepper label="Reps" suffix={`reps${each}`} value={r} onChange={setR} max={500} />}
+        {(kind === 'weight' || kind === 'assist' || (kind === 'body' && showAdded)) && <Stepper label={kind === 'body' ? `Added ${u}` : kind === 'assist' ? 'Help' : 'Weight'} suffix={kind === 'body' ? `${u} added` : kind === 'assist' ? `${u} help` : u} value={w} onChange={setW} step={u === 'lb' ? 5 : info.eq === 'dumbbell' ? 1 : info.eq === 'kettlebell' ? 2 : 2.5} decimal />}
+        {(kind === 'weight' || kind === 'body' || kind === 'assist') && !lr && <Stepper label="Reps" suffix={`reps${each}`} value={r} onChange={setR} max={500} />}
         {kind === 'time' && !lr && <Stepper label="Seconds" suffix={`seconds${each}`} value={r} onChange={setR} step={r < 20 ? 1 : 5} max={7200} />}
         {lr && ['Left', 'Right'].map((side, i) => <Stepper key={side} label={side} suffix={kind === 'time' ? `seconds ${side.toLowerCase()}` : `reps ${side.toLowerCase()}`} value={lr[i]} onChange={(n) => setLr((x) => x.map((v, j) => (j === i ? n : v)))} step={kind === 'time' ? 5 : 1} max={7200} />)}
         {kind === 'cardio' && <><Stepper label="Minutes" value={r} onChange={setR} max={600} /><Stepper label={u === 'lb' ? 'Miles' : 'Kilometers'} value={d} onChange={setD} step={0.25} decimal max={500} /></>}
@@ -291,7 +293,7 @@ function Summary({ day, u, onReopen }) {
   return (
     <section class="summary" aria-label="Workout summary">
       {facts.length > 0 && <dl class="facts">{facts.map(([v, l]) => <div key={l}><dd>{v}</dd><dt>{l}</dt></div>)}</dl>}
-      {day.prs?.length > 0 && <ul class="wins">{day.prs.map((p) => <li key={p.id}><Star size={18} />New best on {p.name.toLowerCase()}, up {p.gain}%</li>)}</ul>}
+      {day.prs?.length > 0 && <ul class="wins">{day.prs.map((p) => <li key={p.id}><Star size={18} />New best on {p.name.toLowerCase()}, {gainText(p, u)}</li>)}</ul>}
       <DayExtras date={day.date} />
       <button class="textbtn" onClick={onReopen}>Reopen this workout</button>
     </section>

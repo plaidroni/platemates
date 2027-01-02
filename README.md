@@ -4,12 +4,13 @@ A workout calendar you fill in with friends. Every planned workout is a plate, e
 
 - **Calendar first.** Monday legs, Tuesday chest and triceps, Wednesday back and biceps, Thursday legs and arms. Change it any time in Settings.
 - **Calisthenics skill tree.** 84 steps in eight branches, from wall push-ups to the planche. Steps unlock from the sets you log.
-- **368 exercises, and every way to do them.** Search by muscle or equipment, then set one side at a time, other equipment, grip, position, style and gear. Each variation keeps its own history and targets.
+- **369 exercises, and every way to do them.** Search by muscle or equipment, then set one side at a time, other equipment, grip, position, style and gear. Each variation keeps its own history and targets.
+- **Training blocks.** Add a few weeks with one aim on top of your plan or in place of it: ready-made calisthenics programs, strength and muscle blocks, or your own.
 - **Fast logging.** Weight, reps, sets, warm-ups, drop sets, reps in reserve, notes, bodyweight and time. Works offline and syncs later.
 - **Suggestions.** Each exercise opens with a target worked out from your last sessions: add weight, add a rep, repeat, or ease off.
 - **Celebrations.** New bests, milestones, full weeks and streaks.
 - **Train together.** Join a crew mate's workout. Everyone keeps their own log, and anyone in the session can log sets for anyone else.
-- **Daily habits.** Creatine and a water goal, in the app and on the widget. Always private.
+- **Daily habits.** Creatine and a water goal, in the app and on the widget, with an evening check-in and an optional notification if creatine is still open. Always private.
 - **Crews.** One invite link, up to 20 people. Join several, each with its own sharing setting. See everyone's week, cheer, and nudge.
 
 ## How it runs
@@ -73,6 +74,8 @@ Authorization: Bearer <widget key>      (or ?key=<widget key>)
 ```
 
 `status` is `todo`, `active`, `done` or `rest`.
+
+`block` holds the current training block (`name`, `week`, `weeks`, `phase`) or is `null`. The creatine habit has `due: true` in the evening while it is still open.
 
 Check off a habit with `POST /widget`, as JSON or as query parameters. The reply is the updated payload above.
 

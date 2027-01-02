@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../shared/logic.js';
 import * as S from '../shared/skills.js';
+import * as B from '../shared/blocks.js';
 import { FOCUS, EX, EXERCISES, EQUIPMENT, GROUPS, exInfo, readVariant, variantId } from '../shared/catalog.js';
 
 const T = '2026-12-31'; // a Thursday
@@ -86,6 +87,91 @@ test('skill targets move on instead of adding weight', () => {
   const later = L.exerciseList('calisthenics', { ...d, ...did('2026-12-25', ['knee-push-up', 12, 12, 12], ['dumbbell-curl', 10]) }, T).map((e) => e.id);
   assert.ok(later.includes('incline-push-up') || later.includes('bench-dip')); assert.ok(later.includes('dumbbell-curl')); assert.ok(!later.includes('knee-push-up'));
   assert.equal(L.badgeInfo('skill:pistol-squat').title, 'Pistol squat unlocked');
+});
+const W = (kg) => L.fromUnit(kg, 'lb');
+test('assisted moves: less help is better', () => {
+  const day = (date, id, sets, extra = {}) => ({ [date]: { date, done: true, focus: 'back-bi', ex: [{ id, sets, ...extra }] } });
+  const A = 'assisted-pull-up', h = (d) => L.buildHistory(d, T), s2 = (lb, r) => ({ w: W(lb), r });
+  assert.equal(EX[A].kind, 'assist');
+  const d = day('2026-12-24', A, [s2(50, 8), s2(50, 8), s2(50, 8)]);
+  const r = L.recordFor({ id: A, sets: [s2(40, 8)] }, h(d)); assert.ok(r); assert.equal(L.gainText(r, 'lb'), '10 lb less help');
+  assert.equal(L.recordFor({ id: A, sets: [s2(60, 8)] }, h(d)), null); // more help is not a record
+  assert.ok(L.recordFor({ id: A, sets: [s2(50, 10)] }, h(d))); // same help, more reps is
+  assert.equal(L.recordFor({ id: A, sets: [s2(45, 7)] }, h(d)).less > 0, true);
+  const up = L.suggest({ id: A }, h(day('2026-12-24', A, [s2(50, 10), s2(50, 10), s2(50, 10)])), T, 'lb'); assert.equal(L.toUnit(up.w, 'lb'), 45); assert.match(up.why, /Take some help away/);
+  const same = L.suggest({ id: A }, h(d), T, 'lb'); assert.equal(L.toUnit(same.w, 'lb'), 50); assert.equal(same.r, 9);
+  // older logs without the help written down never block a record or look like the best ever
+  const old = day('2026-12-20', A, [{ w: 0, r: 12 }]); assert.equal(L.recordFor({ id: A, sets: [s2(50, 8)] }, h(old)), null);
+  assert.equal(h({ ...old, ...d })[A].reduce((a, p) => (p.best.score > a.score ? p.best : a), { score: 0 }).w, W(50));
+  // your own "assisted" exercises and the machine version of a pull-up behave the same way
+  assert.equal(exInfo({ id: 'my-assisted-pullups', name: 'Assisted pullups', kind: 'weight' }).kind, 'assist');
+  assert.equal(exInfo({ id: 'pull-up~e-machine' }).kind, 'assist'); assert.equal(exInfo({ id: 'dip~e-machine' }).kind, 'assist'); assert.equal(exInfo({ id: 'crunch~e-machine' }).kind, 'body');
+  assert.equal(L.volume({ ex: [{ id: A, sets: [s2(50, 8)] }] }), 0);
+  assert.equal(L.fmtSet('assist', s2(50, 8), 'lb'), '8 with 50 lb help');
+  let prev = 0; for (let w = 120; w > 0; w -= 2) { const v = L.score('assist', { w, r: 6 }); assert.ok(v > prev, `${w}`); prev = v; }
+});
+const M = '2027-01-04'; // a Monday
+test('blocks: every slot and program is real', () => {
+  for (const [k, b] of Object.entries(B.BLOCKS)) {
+    assert.ok(b.name && b.about && b.weeks, k);
+    for (const g of [...(b.goals || []), ...(b.after ? [b.after] : [])]) assert.ok(S.SKILLS[g], `${k} ${g}`);
+    for (const day of b.sessions || []) { assert.ok(day.length >= 3); for (const slot of day) { const id = slot.split('|')[0]; assert.ok(id[0] === '>' ? S.SKILLS[id.slice(1)] : EX[id], `${k} ${slot}`); } }
+  }
+  for (const p of Object.values(B.PROGRAMS)) for (const k of p.blocks) assert.ok(B.BLOCKS[k], k);
+});
+test('blocks lie over the plan and it comes back afterwards', () => {
+  const list = B.addBlocks([], [B.newBlock('first-pull-up', { mode: 'swap' })], 'next', T), p = B.composePlan(null, list);
+  assert.equal(list[0].start, M); assert.equal(B.blockEnd(list[0]), '2027-02-14');
+  assert.equal(L.plannedFocus(p, '2027-01-04'), 'calisthenics'); assert.equal(L.plannedFocus(p, '2027-01-05'), null); assert.equal(L.plannedFocus(p, '2027-01-08'), 'calisthenics');
+  assert.equal(L.plannedFocus(p, '2026-12-28'), 'legs'); assert.equal(L.plannedFocus(p, '2027-02-15'), 'legs');
+  const a = B.addBlocks([], [B.newBlock('handstand')], 'next', T); assert.equal(L.plannedFocus(B.composePlan(null, a), M), 'legs');
+  assert.deepEqual([1, 2, 5, 6].map((n) => B.phaseOf(a[0], n)), ['Start', 'Build', 'Push', 'Test']);
+});
+test('blocks: the exercises follow the skill tree and the week', () => {
+  const swap = B.addBlocks([], [B.newBlock('first-pull-up', { mode: 'swap' })], 'next', T), ids = (l) => l.map((e) => e.id);
+  const day1 = B.listFor('calisthenics', {}, M, swap, null);
+  assert.deepEqual(ids(day1), ['dead-hang', 'assisted-pull-up', 'inverted-row', 'dead-bug']); assert.ok(day1.every((e) => e.b && e.n));
+  assert.ok(B.listFor('calisthenics', {}, '2027-02-01', swap, null)[1].n > day1[1].n); // pushes later on
+  // on top of a Monday to Thursday week: Monday and Wednesday only, your own exercises stay
+  const add = B.addBlocks([], [B.newBlock('first-pull-up')], 'next', T), mon = ids(B.listFor('legs', {}, M, add, null));
+  assert.deepEqual(mon.slice(0, 3), ['dead-hang', 'assisted-pull-up', 'back-squat']);
+  assert.deepEqual(ids(B.listFor('chest-tri', {}, '2027-01-05', add, null)), FOCUS['chest-tri'].ex);
+  assert.notEqual(B.listFor('back-bi', {}, '2027-01-06', add, null)[0].id, FOCUS['back-bi'].ex[0]);
+  // and they are gone once the block is over
+  const logged = { [M]: { date: M, focus: 'legs', done: true, ex: [{ id: 'assisted-pull-up', b: 1, sets: [{ w: 20, r: 5 }] }, { id: 'back-squat', sets: [{ w: 60, r: 8 }] }] } };
+  assert.deepEqual(ids(B.listFor('legs', logged, '2027-03-01', add, null)), ['back-squat']);
+});
+test('blocks: strength and easy weeks change the targets', () => {
+  const str = B.addBlocks([], [B.newBlock('strength')], 'next', T), days = wk('2026-12-28', 'back-squat', [s(185, 8), s(185, 8), s(185, 8)]);
+  const e = B.listFor('legs', days, M, str, null)[0]; assert.deepEqual(e.rr, [3, 6]);
+  const t = L.suggest(e, L.buildHistory(days, M), M, 'lb'); assert.ok(L.toUnit(t.w, 'lb') > 185); assert.equal(t.hi, 6); assert.match(t.why, /This block uses 3 to 6/);
+  const easy = B.addBlocks([], [B.newBlock('easy')], 'next', T), x = B.listFor('legs', days, M, easy, null)[0], q = L.suggest(x, L.buildHistory(days, M), M, 'lb');
+  assert.ok(L.toUnit(q.w, 'lb') < 185); assert.ok(q.sets < EX['back-squat'].sets);
+  // the easy week is not what the next target is built from
+  const after = { ...days, [M]: { date: M, focus: 'legs', done: true, ex: [{ id: 'back-squat', easy: 1, sets: [s(155, 6), s(155, 6)] }] } };
+  assert.equal(L.toUnit(L.suggest({ id: 'back-squat' }, L.buildHistory(after), '2027-01-11', 'lb').w, 'lb'), 195);
+});
+test('blocks: adding, moving, editing and ending', () => {
+  let l = B.addBlocks([], ['pull-dip', 'easy', 'muscle-up'].map((k) => B.newBlock(k)), 'next', T);
+  assert.deepEqual(l.map((b) => b.start), ['2027-01-04', '2027-02-01', '2027-02-08']);
+  const [a, e, m] = l.map((b) => b.id);
+  l = B.moveBlock(l, m, -1, T); assert.deepEqual(l.map((b) => [b.id, b.start]), [[a, '2027-01-04'], [m, '2027-02-01'], [e, '2027-03-15']]);
+  l = B.editBlock(l, a, { weeks: 3 }, T); assert.equal(l[1].start, '2027-01-25');
+  const mid = '2027-01-14'; // second week of the first block
+  assert.equal(B.moveBlock(l, a, 1, mid), l); // a running block stays where it is
+  const now = B.addBlocks(l, [B.newBlock('pistol')], 'next', mid); assert.deepEqual(now.map((b) => [b.key, b.weeks, b.start]), [['pull-dip', 2, '2027-01-04'], ['pistol', 4, '2027-01-18'], ['muscle-up', 6, '2027-02-15'], ['easy', 1, '2027-03-29']]);
+  const end = B.addBlocks(l, [B.newBlock('pistol')], 'last', mid); assert.equal(end.at(-1).key, 'pistol'); assert.equal(end.length, 4);
+  const gone = B.removeBlock(l, a, mid); assert.deepEqual(gone.map((b) => [b.key, b.weeks, b.start, b.from]), [['pull-dip', 1, '2027-01-04', '2027-01-04'], ['muscle-up', 6, '2027-01-11', mid], ['easy', 1, '2027-02-22', '2027-02-22']]);
+  const today = B.addBlocks([], [B.newBlock('handstand')], 'now', '2027-01-01'); assert.deepEqual([today[0].start, today[0].from], ['2026-12-28', '2027-01-01']); assert.equal(B.blockAt(today, '2026-12-30'), null);
+  for (const list of [l, now, end, gone]) assert.deepEqual(B.cleanBlocks(list), list); // survives the server unchanged
+  assert.deepEqual(B.cleanBlocks([{ key: '__proto__', start: M }, { key: 'custom', start: M, weeks: 99, name: '<b>', mode: 'swap', week: ['legs', 'x'], goal: 'nope' }, { key: 'easy', start: M }, null]).map((b) => [b.key, b.weeks, b.week, b.goal]), [['custom', 16, undefined, undefined]]);
+});
+test('creatine check-in', () => {
+  const on = { creatine: true };
+  assert.equal(L.creatineDue(on, {}, 19), false); assert.equal(L.creatineDue(on, {}, 20), true); assert.equal(L.creatineDue(on, { creatine: true }, 22), false);
+  assert.equal(L.creatineDue({ creatine: true, remind: 0 }, {}, 23), false); assert.equal(L.creatineDue({ creatine: true, remind: 18 }, undefined, 18), true); assert.equal(L.creatineDue({ creatine: false }, {}, 23), false);
+  assert.equal(L.hourIn('America/Los_Angeles', new Date('2027-01-02T04:30:00Z')), 20);
+  const p = L.widgetPayload({ days: {}, plan: null, since: T, today: T, units: 'lb', stats: {}, name: 'A', habits: L.habitList({ creatine: true }, {}, 'lb', 21) }); assert.match(p.message, /Creatine/);
 });
 test('units survive a round trip', () => {
   for (const lb of [45, 47.5, 132.5, 135, 225, 405]) assert.equal(L.toUnit(L.fromUnit(lb, 'lb'), 'lb'), lb);

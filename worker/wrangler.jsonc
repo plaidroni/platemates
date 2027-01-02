@@ -8,5 +8,7 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "platemates", "database_id": "local", "migrations_dir": "migrations" }
   ],
-  "triggers": { "crons": ["17 9 * * *"] }
+  // Every hour: evening reminders. Once a day it also clears out old rows.
+  "triggers": { "crons": ["3 * * * *"] },
+  "vars": { "CONTACT": "https://github.com/plaidroni/platemates" }
 }

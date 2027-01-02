@@ -41,3 +41,12 @@ self.addEventListener('fetch', (e) => {
     return res;
   })());
 });
+// The message itself is written here, so the push service only ever sees a wake-up.
+self.addEventListener('push', (e) => e.waitUntil(self.registration.showNotification('Did you take your creatine?', { body: 'It is not checked off yet. Tap to do it now.', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'creatine' })));
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: 'window' })).find((c) => c.url.startsWith(self.registration.scope));
+    if (open) { await open.focus(); open.postMessage('home'); } else await self.clients.openWindow('./');
+  })());
+});

@@ -69,7 +69,7 @@ export function ExercisePicker({ title = 'Add exercise', have, focus, onPick, on
       {!hits.length && <p class="quiet">Nothing matches. {name.length > 1 ? 'Add it as your own below, or clear a filter.' : 'Try clearing a filter.'}</p>}
       {name.length > 1 && !exact && (
         <div class="custom"><p>Not in the list? Add "{name}" as your own.</p>
-          <Choice label="Measured in" value={kind} onChange={setKind} options={[['weight', 'Weight'], ['body', 'Bodyweight'], ['time', 'Time'], ['cardio', 'Cardio']]} />
+          <Choice label="Measured in" value={kind} onChange={setKind} options={[['weight', 'Weight'], ['body', 'Bodyweight'], ['assist', 'Assisted'], ['time', 'Time'], ['cardio', 'Cardio']]} />
           <button class="btn main" onClick={() => onPick({ id: `my-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || Date.now()}`, name: name.slice(0, 50), kind })}>Add {name}</button></div>
       )}
       {opts && <OptionsSheet entry={opts} taken={have} action="Add to workout" onClose={() => setOpts(null)} onSave={(e) => onPick(e)} />}

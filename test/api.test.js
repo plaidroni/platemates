@@ -5,15 +5,17 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import { todayIn, addDays, plannedFocus, withPlanVersion, monday } from '../shared/logic.js';
 
 const PORT = 8799, dir = mkdtempSync(join(tmpdir(), 'platemates-'));
+const PUSH = 8798;
 const args = ['-c', 'worker/wrangler.jsonc', '--persist-to', dir];
 let proc;
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
 before(async () => {
   execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'platemates', '--local', ...args], { env, stdio: 'ignore' });
-  proc = spawn('npx', ['wrangler', 'dev', '--port', PORT, ...args], { env, stdio: 'ignore', detached: true });
+  proc = spawn('npx', ['wrangler', 'dev', '--test-scheduled', '--var', `PUSH_TEST_HOST:127.0.0.1:${PUSH}`, '--port', PORT, ...args], { env, stdio: 'ignore', detached: true });
   for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/`)).ok) return; } catch {} await new Promise((r) => setTimeout(r, 250)); }
   throw new Error('worker did not start');
 });
@@ -122,6 +124,37 @@ test('habits from the app and the widget', async () => {
   assert.equal((await call('GET', '/sync', null, b.token)).habits[0].water, 3407);
   assert.ok(!JSON.stringify(await call('GET', '/crew', null, a.token)).includes('creatine')); // private
   await call('DELETE', '/widget-key', {}, b.token);
+});
+test('blocks are saved, cleaned and change what the widget and crew see', async () => {
+  const start = monday(today), blocks = [{ id: 'x1', key: 'first-pull-up', mode: 'swap', weeks: 6, start, from: start, evil: 1 }, { key: 'nope', start }];
+  const r = await call('PATCH', '/me', { blocks }, b.token);
+  assert.deepEqual(r.me.blocks, [{ id: 'x1', key: 'first-pull-up', start, from: start, weeks: 6, mode: 'swap' }]);
+  const ben = (await call('GET', '/crew', null, a.token)).people.find((p) => p.id === b.me.id);
+  assert.equal(plannedFocus(ben.plan, start), 'calisthenics'); assert.equal(plannedFocus(ben.plan, addDays(start, 1)), null);
+  const { key } = await call('POST', '/widget-key', {}, b.token), w = await call('GET', `/widget?key=${key}`);
+  assert.equal(w.block.name, 'First pull-up'); assert.equal(w.block.week, 1);
+  await call('PATCH', '/me', { blocks: [] }, b.token); await call('DELETE', '/widget-key', {}, b.token);
+});
+test('evening reminder: signed, once a day, only when creatine is open', async () => {
+  const got = [], server = createServer((q, s) => { got.push({ url: q.url, auth: q.headers.authorization, ttl: q.headers.ttl }); s.statusCode = q.url === '/gone' ? 410 : 201; s.end(); }).listen(PUSH, '127.0.0.1');
+  const at = (h) => Date.parse(`${today}T${String(h).padStart(2, '0')}:03:00Z`), run = (h) => fetch(`http://127.0.0.1:${PORT}/__scheduled?cron=3+*+*+*+*&time=${at(h)}`);
+  const P = `http://127.0.0.1:${PUSH}`;
+  const { key } = await call('GET', '/push', null, c.token); assert.match(key, /^[\w-]{87}$/); assert.equal((await call('GET', '/push', null, c.token)).key, key);
+  assert.equal((await call('POST', '/push', { endpoint: 'https://example.com/x' }, c.token)).status, 400); // not a push service
+  await call('PATCH', '/me', { habits: { creatine: true, water: false, remind: 0 } }, c.token);
+  await call('POST', '/push', { endpoint: `${P}/phone` }, c.token); await call('POST', '/push', { endpoint: `${P}/gone` }, c.token);
+  const hour = new Date().getUTCHours();
+  await run(hour); assert.equal(got.length, 0); // reminders off
+  // the local runtime ignores the time above, so set the hour around now instead
+  await call('PATCH', '/me', { habits: { creatine: true, water: false, remind: Math.max(1, hour) } }, c.token);
+  if (hour >= 1) {
+    await run(hour); assert.deepEqual(got.map((x) => x.url).sort(), ['/gone', '/phone']);
+    const jwt = got[0].auth.match(/^vapid t=([^,]+), k=(.+)$/), [h, p, sig] = jwt[1].split('.'), raw = (x) => Buffer.from(x, 'base64url'); assert.equal(jwt[2], key);
+    const pub = await crypto.subtle.importKey('raw', raw(key), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, raw(sig), Buffer.from(`${h}.${p}`))); assert.equal(JSON.parse(raw(p)).aud, P);
+    await run(hour); assert.equal(got.length, 2); // only once
+  }
+  server.close();
 });
 test('crew ownership, plan, new code, removal', async () => {
   assert.equal((await call('PATCH', '/crew', { name: 'x' }, b.token)).status, 403);

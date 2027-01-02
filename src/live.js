@@ -2,10 +2,10 @@
 // seconds what changed. Your own phone is the only one that writes your log: sets that
 // others enter for you arrive as numbered notes, and are added here exactly once.
 import { computed, effect, signal } from '@preact/signals';
-import { applyOp, buildHistory, exerciseList, setCount, suggest, withOps } from '../shared/logic.js';
+import { applyOp, buildHistory, setCount, suggest, withOps } from '../shared/logic.js';
 import { exInfo } from '../shared/catalog.js';
 import { api, hasServer } from './api.js';
-import { blankDay, crewData, crews, cursor, days, hooks, loadCrew, me, plan, saveDay, session, today, toast, units } from './store.js';
+import { blankDay, crewData, crews, cursor, days, hooks, loadCrew, me, plan, planList, saveDay, session, today, toast, units } from './store.js';
 import { commit, logSet, setId } from './log.js';
 import { go, route } from './ui.jsx';
 import { burst } from './confetti.js';
@@ -107,7 +107,7 @@ export async function startLive(join, crew) {
   take(v); liveTab.value = null;
   // joining on a rest day: do what they are doing
   const theirs = v.people.find((p) => p.id !== me.value.id)?.card.focus;
-  if (join && theirs && !blankDay(date).focus) saveDay(date, { focus: theirs, ex: exerciseList(theirs, days.value, date) });
+  if (join && theirs && !blankDay(date).focus) saveDay(date, { focus: theirs, ex: planList(theirs, date) });
   loop(); loadCrew(); go(`day/${date}`);
 }
 function end() { gen++; clearTimeout(timer); live.value = null; liveTab.value = null; out = []; tag = ''; sentCard = ''; }

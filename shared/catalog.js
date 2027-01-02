@@ -1,7 +1,8 @@
 // Exercises, workout types and starter templates. Used by the app and the server.
 
 // kind: weight = load x reps, body = bodyweight x reps (optional added load),
-//       time = seconds held, cardio = minutes (optional distance)
+//       time = seconds held, cardio = minutes (optional distance),
+//       assist = reps with help: the weight is what the machine takes off you, so less is better
 // uni:  done one side at a time, so reps count for each side
 // start = first-time suggestion in kg, deliberately light
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -9,7 +10,7 @@ const REGION = { quads: 'lower', hamstrings: 'lower', glutes: 'lower', calves: '
 export const GROUPS = { chest: 'Chest', back: 'Back', shoulders: 'Shoulders', biceps: 'Biceps', triceps: 'Triceps', forearms: 'Forearms', quads: 'Quads', hamstrings: 'Hamstrings', glutes: 'Glutes', calves: 'Calves', core: 'Core', 'full body': 'Full body', cardio: 'Cardio', mobility: 'Mobility' };
 export const EQUIPMENT = { barbell: 'Barbell', dumbbell: 'Dumbbell', kettlebell: 'Kettlebell', cable: 'Cable', machine: 'Machine', smith: 'Smith machine', ez: 'EZ bar', trap: 'Trap bar', landmine: 'Landmine', plate: 'Weight plate', band: 'Band', body: 'Bodyweight' };
 
-// name | search words | equipment | sets | low reps | high reps | start kg | flags (u = one side, b = bodyweight, t = timed, s = a skill step, never loaded)
+// name | search words | equipment | sets | low reps | high reps | start kg | flags (u = one side, b = bodyweight, t = timed, s = a skill step, never loaded, a = assisted)
 const LIST = {
   quads: `
     Back squat|legs glutes|barbell|4|6|8|20
@@ -138,7 +139,7 @@ const LIST = {
     Archer push-up|triceps push unilateral|body|3|4|8||ub
     Dip|triceps push|body|3|6|12||b
     Ring dip|triceps push|body|3|5|10||b
-    Assisted dip|triceps push|machine|3|6|12||b
+    Assisted dip|triceps push|machine|3|6|10|30|a
     Dumbbell pullover|back lats|dumbbell|3|10|12|12
     Svend press|squeeze|plate|3|12|15|5
     Wall push-up|triceps push|body|3|8|15||bs
@@ -156,7 +157,8 @@ const LIST = {
     Pull-up|lats biceps pull|body|3|5|10||b
     Chin-up|biceps lats pull|body|3|5|10||b
     Neutral-grip pull-up|lats biceps pull|body|3|5|10||b
-    Assisted pull-up|lats biceps pull|machine|3|6|12||b
+    Assisted pull-up|lats biceps pull|machine|3|6|10|30|a
+    Assisted chin-up|lats biceps pull|machine|3|6|10|30|a
     Archer pull-up|lats biceps pull unilateral|body|3|3|6||ub
     Muscle-up|lats chest pull|body|3|2|6||b
     Dead hang|grip lats|body|3|30|60||t
@@ -373,7 +375,7 @@ const CARDIO = `Run|treadmill jog|20|30;Interval run|sprints hiit|10|20;Incline 
 
 const row = (group, line) => {
   const [name, words, eq, sets, lo, hi, start, flags = ''] = line.trim().split('|');
-  return { id: slug(name), name, region: REGION[group] || 'upper', group, muscles: `${group} ${words}`, eq, sets: +sets, lo: +lo, hi: +hi, kind: flags.includes('b') ? 'body' : flags.includes('t') ? 'time' : 'weight', start: start ? +start : null, uni: flags.includes('u'), ...(flags.includes('s') && { plain: true }) };
+  return { id: slug(name), name, region: REGION[group] || 'upper', group, muscles: `${group} ${words}`, eq, sets: +sets, lo: +lo, hi: +hi, kind: flags.includes('a') ? 'assist' : flags.includes('b') ? 'body' : flags.includes('t') ? 'time' : 'weight', start: start ? +start : null, uni: flags.includes('u'), ...(flags.includes('s') && { plain: true }) };
 };
 export const EXERCISES = [
   ...Object.entries(LIST).flatMap(([g, text]) => text.trim().split('\n').map((l) => row(g, l))),
@@ -411,12 +413,15 @@ export const exInfo = (entry) => {
   const known = cache.get(entry.id);
   if (known) return known;
   const v = readVariant(entry.id), listed = has(EX, v.base);
-  const b = listed ? EX[v.base] : { id: v.base, name: entry.name || 'Exercise', region: 'upper', group: '', muscles: '', eq: 'other', sets: 3, lo: 8, hi: 12, kind: entry.kind || 'weight', start: null, uni: false };
+  // your own exercises called "assisted ..." count as assisted, however they were first set up
+  const kind = /\bassist/i.test(entry.name || '') && ['weight', 'body', undefined].includes(entry.kind) ? 'assist' : entry.kind;
+  const b = listed ? EX[v.base] : { id: v.base, name: entry.name || 'Exercise', region: 'upper', group: '', muscles: '', eq: 'other', sets: 3, lo: 8, hi: 12, kind: kind || 'weight', start: kind === 'assist' ? 30 : null, uni: false };
   if (!entry.id.includes('~')) { if (listed) cache.set(entry.id, b); return b; }
   const uni = v.uni ?? b.uni, eq = v.eq || b.eq, loose = v.eq === 'band' || v.eq === 'body';
   const words = [v.eq && EQUIPMENT[v.eq], v.uni === true && 'one side', v.uni === false && 'both sides', v.grip && GRIPS[v.grip], v.pos && POSITIONS[v.pos], v.style && STYLES[v.style]].filter(Boolean).map((w, i) => (i || w.startsWith('EZ') || w.startsWith('V-') ? w.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : w.toLowerCase()));
-  const start = v.eq ? START[v.eq] ?? null : b.start;
-  const out = { ...b, id: entry.id, base: v.base, title: b.name, detail: words.join(', ').replace(/^./, (c) => c.toUpperCase()), name: `${b.name} (${words.join(', ')})`, eq, uni, kind: b.kind === 'weight' && loose ? 'body' : b.kind, start: start && uni && !b.uni ? Math.max(2.5, start / 2) : start };
+  const helped = v.eq === 'machine' && b.kind === 'body' && /\b(pull|push)\b/.test(b.muscles); // a pull-up or dip on the assisted machine
+  const start = helped ? 30 : v.eq ? START[v.eq] ?? null : b.start;
+  const out = { ...b, id: entry.id, base: v.base, title: b.name, detail: words.join(', ').replace(/^./, (c) => c.toUpperCase()), name: `${b.name} (${words.join(', ')})`, eq, uni, kind: helped ? 'assist' : b.kind === 'weight' && loose ? 'body' : b.kind, start: start && uni && !b.uni ? Math.max(2.5, start / 2) : start };
   if (listed) cache.set(entry.id, out);
   return out;
 };

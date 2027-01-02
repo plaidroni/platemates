@@ -1,6 +1,7 @@
 // Pure training logic shared by the app, the server and the tests.
 // Weights are stored in kg. Dates are local 'YYYY-MM-DD' strings.
 import { DEFAULT_WEEK, FOCUS, GEAR, exInfo, readVariant } from './catalog.js';
+import { blockAt, blockInfo, blockWeekNo, listFor, phaseOf } from './blocks.js';
 import { isHold, midName, SKILLS, skillOf, skillSession, standardText } from './skills.js';
 
 /* ---------- dates ---------- */
@@ -42,10 +43,14 @@ export const withPlanVersion = (plan, week, from) =>
 /* ---------- sets and scoring ---------- */
 export const workSets = (entry) => (entry.sets || []).filter((s) => s.t !== 'warmup');
 export const e1rm = (w, r) => (r <= 1 ? w : w * (1 + Math.min(r, 12) / 30));
+// Assisted reps: what you lift yourself goes up as the help comes down. Without knowing your
+// bodyweight this assumes 80 kg, which only matters for trading reps against help.
+const lifted = (help) => (help <= 60 ? 80 - help : 20 * Math.exp((60 - help) / 20));
 // One comparable number per set, higher is better.
 export const score = (kind, s) =>
   kind === 'weight' ? e1rm(s.w || 0, s.r || 0)
   : kind === 'body' ? (s.w || 0) * 3 + (s.r || 0)
+  : kind === 'assist' ? (s.w ? e1rm(lifted(s.w), s.r || 0) : (s.r || 0) / 100) // no help written down: barely counts
   : (s.r || 0);
 export const bestSet = (entry) => {
   const kind = exInfo(entry).kind; let best = null, b = 0;
@@ -65,6 +70,7 @@ const reps = (s) => (s.lr ? `${s.lr[0]}/${s.lr[1]}` : `${s.r}`);
 export const fmtSet = (kind, s, u) =>
   kind === 'weight' ? `${fmtNum(toUnit(s.w || 0, u))} × ${reps(s)}`
   : kind === 'body' ? (s.w ? `${reps(s)} with +${fmtW(s.w, u)}` : reps(s))
+  : kind === 'assist' ? (s.w ? `${reps(s)} with ${fmtW(s.w, u)} help` : reps(s))
   : kind === 'time' ? (s.lr ? s.lr.map(fmtSecs).join('/') : fmtSecs(s.r))
   : `${fmtNum(s.r)} min${s.d ? `, ${fmtDist(s.d, u)}` : ''}`;
 export const fmtSecs = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
@@ -80,7 +86,7 @@ export const buildHistory = (days, before = '9999') => {
     if (!day || day.deleted) continue;
     for (const e of day.ex || []) {
       const best = bestSet(e);
-      if (best) (h[e.id] ||= []).push({ date, best, sets: workSets(e) });
+      if (best) (h[e.id] ||= []).push({ date, best, sets: workSets(e), ...(e.easy && { easy: 1 }) });
     }
   }
   return h;
@@ -100,7 +106,15 @@ const roundTo = (kg, info, u) => {
 
 // What to aim for today, and why, from the last sessions of this exercise.
 export const suggest = (entry, history, date, u) => {
-  const info = exInfo(entry), past = history[entry.id] || [], last = past.at(-1);
+  const s = aim(entry, history, date, u);
+  // easy weeks in a training block
+  return entry.easy && s.w && s.move !== 'new' && exInfo(entry).kind === 'weight'
+    ? { ...s, w: roundTo(s.w * 0.85, exInfo(entry), u), r: s.lo, why: 'Easy week. Lighter and fewer sets, so you come back stronger.', move: 'ease' } : s;
+};
+const aim = (entry, history, date, u) => {
+  // a training block can set its own number of sets (n) and rep range (rr)
+  const own = exInfo(entry), info = entry.n || entry.rr ? { ...own, sets: entry.n || own.sets, lo: entry.rr?.[0] ?? own.lo, hi: entry.rr?.[1] ?? own.hi } : own;
+  const all = history[entry.id] || [], hard = all.filter((p) => !p.easy), past = hard.length ? hard : all, last = past.at(-1);
   const base = { sets: info.sets, lo: info.lo, hi: info.hi };
   if (!last) {
     // a new variation of something you already do: start from what you know
@@ -110,9 +124,10 @@ export const suggest = (entry, history, date, u) => {
       return { ...base, w: roundTo(w, info, u), r: info.lo, why: `First time doing it this way. Worked out from your usual ${exInfo({ id: v.base, name: entry.name, kind: entry.kind }).name.toLowerCase()}, on the light side.`, move: 'new' };
     }
     if (info.kind === 'weight') return { ...base, w: u === 'lb' ? Math.max(1, Math.round((info.start ?? 10) / LB / 5)) * 5 * LB : info.start ?? 10, r: info.hi, why: `First time here. Start light and find a weight you can lift ${info.hi} times with good form.`, move: 'new' };
+    if (info.kind === 'assist') return { ...base, w: u === 'lb' ? Math.round((info.start ?? 30) / LB / 5) * 5 * LB : info.start ?? 30, r: info.lo, why: `First time here. Set enough help for ${info.lo} to ${info.hi} clean reps. The goal is to need less over time.`, move: 'new' };
     return { ...base, w: 0, r: info.lo, why: 'First time here. Whatever you do today is your starting point.', move: 'new' };
   }
-  const sets = last.sets, n = Math.max(sets.length, 1), target = Math.max(info.sets, Math.min(n, 6));
+  const sets = last.sets, n = Math.max(sets.length, 1), target = entry.n || Math.max(info.sets, Math.min(n, 6));
   const gap = diffDays(date, last.date);
   const recap = lastText(info.kind, sets, u);
 
@@ -124,7 +139,7 @@ export const suggest = (entry, history, date, u) => {
   const step = info.plain && skillOf(entry.id);
   if (step && sets.filter((s) => s.r >= step.r).length >= step.sets) {
     const next = step.to.map(midName), r = Math.max(step.r, isHold(step.id) ? step.r : Math.min(...sets.map((s) => s.r)));
-    return { ...base, sets: step.sets, w: 0, r, why: `You did ${recap} last time, which meets the standard of ${standardText(step)}.${next.length ? ` It leads to ${next.join(' and ')}.` : ' That is the top of this branch.'}`, move: 'up' };
+    return { ...base, sets: entry.n || step.sets, w: 0, r, why: `You did ${recap} last time, which meets the standard of ${standardText(step)}.${next.length ? ` It leads to ${next.join(' and ')}.` : ' That is the top of this branch.'}`, move: 'up' };
   }
   if (info.kind === 'time') {
     if (last.best.r < 20) return { ...base, sets: target, w: 0, r: last.best.r + 2, why: `You held ${recap} last time. Add 2 seconds.`, move: 'up' };
@@ -137,6 +152,21 @@ export const suggest = (entry, history, date, u) => {
     return { ...base, sets: target, w, r: minR + 1, why: `You did ${recap} last time. Go for one more rep per set.`, move: 'reps' };
   }
 
+  // Assisted: reps first, then take some help away.
+  if (info.kind === 'assist') {
+    const known = sets.filter((s) => s.w > 0);
+    if (!known.length) return { ...base, sets: target, w: u === 'lb' ? 65 * LB : 30, r: info.lo, why: `You did ${recap} last time, without writing down the help. Set it today and the app tracks it coming down.`, move: 'new' };
+    const w = Math.min(...known.map((s) => s.w)), best = known.filter((s) => s.w <= w * 1.02), low = Math.min(...best.map((s) => s.r)), nw = roundTo(w - stepFor(info, u), info, u);
+    if (gap >= 21) return { ...base, sets: target, w: roundTo(w * 1.15, info, u), r: info.lo, why: `It has been ${Math.round(gap / 7)} weeks. Start with a little more help than ${fmtW(w, u)}.`, move: 'ease' };
+    if (low >= info.hi && best.length >= Math.min(2, info.sets)) {
+      return nw > 0 ? { ...base, sets: target, w: nw, r: info.lo, why: `You did ${recap} last time. Take some help away: down to ${fmtW(nw, u)}.`, move: 'up' }
+        : { ...base, sets: target, w, r: info.lo, why: `You only need ${fmtW(w, u)} of help now. Try your first set without any.`, move: 'up' };
+    }
+    if (low < info.lo && best.some((s) => s.rir === 0)) return { ...base, sets: target, w, r: Math.max(1, low), why: `${fmtW(w, u)} of help was hard work last time. Keep it there and aim for cleaner reps.`, move: 'hold' };
+    const r = Math.min(info.hi, Math.max(low + 1, info.lo));
+    return { ...base, sets: target, w, r, why: `You did ${recap} last time. Same help, aim for ${r} reps.`, move: 'reps' };
+  }
+
   // Weighted lifts: double progression around the heaviest working weight.
   const w = Math.max(...sets.map((s) => s.w || 0));
   const top = sets.filter((s) => s.w >= w * 0.98);
@@ -146,6 +176,11 @@ export const suggest = (entry, history, date, u) => {
   if (gap >= 21) {
     const lw = roundTo(w * 0.9, info, u);
     return { ...base, sets: target, w: lw, r: Math.min(info.hi, Math.max(info.lo, topMax)), why: `It has been ${Math.round(gap / 7)} weeks. Ease back in a little lighter than ${fmtW(w, u)}.`, move: 'ease' };
+  }
+  // a block changed the rep range: work the weight out from what you can already do
+  if (entry.rr && (topMin > info.hi + 1 || topMin < info.lo - 1)) {
+    const nw = roundTo((e1rm(w, topMin) / (1 + info.hi / 30)) * 0.97, info, u);
+    return { ...base, sets: target, w: nw, r: info.hi, why: `This block uses ${info.lo} to ${info.hi} reps. Worked out from your ${recap}.`, move: 'up' };
   }
   // Stuck means four sessions at the same weight with nothing gained. Once the weight
   // changes, this no longer applies, so it never lowers the weight twice in a row.
@@ -168,6 +203,10 @@ export const suggest = (entry, history, date, u) => {
 };
 
 const lastText = (kind, sets, u) => {
+  if (kind === 'assist' && sets.some((s) => s.w > 0)) {
+    const w = Math.min(...sets.filter((s) => s.w > 0).map((s) => s.w));
+    return `${sets.filter((s) => s.w > 0 && s.w <= w * 1.02).slice(0, 5).map((s) => s.r).join(', ')} with ${fmtW(w, u)} of help`;
+  }
   if (kind === 'weight') {
     const w = Math.max(...sets.map((s) => s.w || 0));
     const reps = sets.filter((s) => (s.w || 0) >= w * 0.98).map((s) => s.r);
@@ -179,6 +218,7 @@ export const targetText = (info, s, u) => {
   const side = info.uni ? ' a side' : '';
   return info.kind === 'cardio' ? `${s.r} min`
     : info.kind === 'time' ? `${s.sets} × ${fmtSecs(s.r)}${side}`
+    : info.kind === 'assist' ? `${s.sets} × ${s.r}${side}${s.w ? ` with ${fmtW(s.w, u)} help` : ''}`
     : info.kind === 'body' ? `${s.sets} × ${s.r}${side}${s.w ? ` with +${fmtW(s.w, u)}` : ''}`
     : `${s.sets} × ${s.r}${side} at ${fmtW(s.w, u)}`;
 };
@@ -189,11 +229,13 @@ export const exerciseList = (focus, days, date) => {
     // the next steps on the skill tree, plus anything else you did last time
     const past = Object.fromEntries(Object.entries(days).filter(([d]) => d < date)), steps = skillSession(past).map((id) => ({ id, sets: [] }));
     const before = Object.keys(past).sort().reverse().find((d) => past[d]?.focus === focus && !past[d].deleted && past[d].ex?.some((e) => e.sets?.length));
-    return [...steps, ...(before ? past[before].ex.filter((e) => e.sets?.length && !SKILLS[readVariant(e.id).base]).map(({ id, name, kind, gear }) => ({ id, ...(name && { name }), ...(kind && { kind }), ...(gear && { gear }), sets: [] })) : [])];
+    return [...steps, ...(before ? past[before].ex.filter((e) => e.sets?.length && !e.b && !SKILLS[readVariant(e.id).base]).map(({ id, name, kind, gear }) => ({ id, ...(name && { name }), ...(kind && { kind }), ...(gear && { gear }), sets: [] })) : [])];
   }
   const prev = Object.keys(days).filter((d) => d < date).sort().reverse()
     .find((d) => days[d]?.focus === focus && !days[d].deleted && (days[d].ex || []).some((e) => e.sets?.length));
-  if (prev) return days[prev].ex.filter((e) => e.sets?.length).map(({ id, name, kind, gear }) => ({ id, ...(name && { name }), ...(kind && { kind }), ...(gear && { gear }), sets: [] }));
+  // exercises a training block put in are not yours to repeat after it ends
+  const mine = prev && days[prev].ex.filter((e) => e.sets?.length && !e.b);
+  if (mine?.length) return mine.map(({ id, name, kind, gear }) => ({ id, ...(name && { name }), ...(kind && { kind }), ...(gear && { gear }), sets: [] }));
   return (FOCUS[focus]?.ex || []).map((id) => ({ id, sets: [] }));
 };
 
@@ -232,15 +274,20 @@ export const liveStreak = (stats, today) =>
 
 /* ---------- records ---------- */
 export const recordFor = (entry, history) => {
-  const past = history[entry.id], best = bestSet(entry);
-  if (!past?.length || !best) return null;
+  const info = exInfo(entry), help = info.kind === 'assist', best = bestSet(entry);
+  // assisted sets only compare with sets where the help was written down
+  const past = (history[entry.id] || []).filter((p) => !help || p.best.w > 0);
+  if (!past.length || !best || (help && !best.w)) return null;
   const prev = past.reduce((a, p) => (p.best.score > a.score ? p.best : a), { score: 0 });
   if (best.score <= prev.score * 1.004) return null;
+  const less = help ? Math.round((Math.min(...past.map((p) => p.best.w)) - best.w) * 1000) / 1000 : 0;
   return {
-    id: entry.id, name: exInfo(entry).name, kind: exInfo(entry).kind, w: best.w || 0, r: best.r,
-    gain: Math.max(1, Math.round((best.score / prev.score - 1) * 100)),
+    id: entry.id, name: info.name, kind: info.kind, w: best.w || 0, r: best.r,
+    gain: Math.max(1, Math.round((best.score / prev.score - 1) * 100)), ...(less > 0.1 && { less }),
   };
 };
+// 'up 4%', or for assisted moves the help you no longer need
+export const gainText = (p, u) => (p.less ? `${fmtW(p.less, u)} less help` : `up ${p.gain}%`);
 export const recordsFor = (day, history) => (day.ex || []).map((e) => recordFor(e, history)).filter(Boolean);
 
 /* ---------- milestones ---------- */
@@ -344,7 +391,9 @@ export const redactDay = (day, level) => limitPub(pubDay(day), level);
 const num = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
 const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u0009\u000b-\u001f]/g, '').trim().slice(0, n) : undefined);
 const drop = (o) => { for (const k in o) if (o[k] === undefined || o[k] === '') delete o[k]; return o; };
-const KINDS = ['weight', 'body', 'time', 'cardio'];
+const KINDS = ['weight', 'body', 'time', 'cardio', 'assist'];
+const flag = (v) => (v ? 1 : undefined);
+const range = (v) => { const [a, b] = Array.isArray(v) ? v.map((x) => num(x, 1, 100)) : []; return a && b && b >= a ? [a, b] : undefined; };
 // i = set id, at = when it was logged, by = who logged it when that was not you
 const sides = (v) => { const [l, r] = Array.isArray(v) ? v.map((x) => num(x, 0, 36000)) : []; return l !== undefined && r !== undefined && l !== r ? [l, r] : undefined; };
 export const cleanSet = (s) => drop({
@@ -355,13 +404,13 @@ export const cleanSet = (s) => drop({
 export const cleanEntry = (e) => drop({ id: str(e?.id, 120) || 'exercise', name: str(e?.name, 50), kind: KINDS.includes(e?.kind) ? e.kind : undefined });
 export const cleanDay = (d, date) => {
   const ex = (Array.isArray(d.ex) ? d.ex : []).slice(0, 30).map((e) => drop({
-    ...cleanEntry(e), note: str(e?.note, 280), gear: (Array.isArray(e?.gear) && e.gear.filter((g) => typeof g === 'string' && Object.hasOwn(GEAR, g)).slice(0, 9)) || undefined, sets: (Array.isArray(e?.sets) ? e.sets : []).slice(0, 30).map(cleanSet),
+    ...cleanEntry(e), note: str(e?.note, 280), gear: (Array.isArray(e?.gear) && e.gear.filter((g) => typeof g === 'string' && Object.hasOwn(GEAR, g)).slice(0, 9)) || undefined, n: num(e?.n, 1, 10), rr: range(e?.rr), b: flag(e?.b), easy: flag(e?.easy), sets: (Array.isArray(e?.sets) ? e.sets : []).slice(0, 30).map(cleanSet),
   }));
   return drop({
     date, focus: typeof d.focus === 'string' && Object.hasOwn(FOCUS, d.focus) ? d.focus : undefined, done: d.done === true, ex,
     start: num(d.start, 0, 4e12), end: num(d.end, 0, 4e12), at: num(d.at, 0, 4e12),
     feel: num(d.feel, 1, 4), bw: num(d.bw, 20, 400), note: str(d.note, 1000), quick: d.quick === true || undefined,
-    prs: (Array.isArray(d.prs) ? d.prs : []).slice(0, 30).map((p) => drop({ id: str(p?.id, 120), name: str(p?.name, 120), kind: KINDS.includes(p?.kind) ? p.kind : 'weight', w: num(p?.w, 0, 1000) ?? 0, r: num(p?.r, 0, 36000) ?? 0, gain: num(p?.gain, 1, 999) ?? 1 })),
+    prs: (Array.isArray(d.prs) ? d.prs : []).slice(0, 30).map((p) => drop({ id: str(p?.id, 120), name: str(p?.name, 120), kind: KINDS.includes(p?.kind) ? p.kind : 'weight', w: num(p?.w, 0, 1000) ?? 0, r: num(p?.r, 0, 36000) ?? 0, gain: num(p?.gain, 1, 999) ?? 1, less: num(p?.less, 0.1, 500) })),
     badges: (Array.isArray(d.badges) ? d.badges : []).map((b) => str(b, 60)).filter((b) => /^(count|streak|week|load|club|skill):[\w:.-]+$/.test(b || '')).slice(0, 10),
     deleted: d.deleted === true || undefined, opSeq: num(d.opSeq, 0, 1e15), updated: num(d.updated, 0, 4e12) ?? 0,
   });
@@ -414,7 +463,7 @@ export const withOps = (day, ops) => {
 /* ---------- daily habits ---------- */
 export const OZ = 29.5735295625, GAL = OZ * 128;
 export const DEFAULT_HABITS = { creatine: true, water: true, goal: Math.round(0.9 * GAL) }; // ml
-export const cleanHabits = (h) => (h && typeof h === 'object' ? drop({ creatine: h.creatine === true, water: h.water === true, grams: num(h.grams, 0.5, 50), goal: Math.round(num(h.goal, 250, 15000) ?? DEFAULT_HABITS.goal) }) : null);
+export const cleanHabits = (h) => (h && typeof h === 'object' ? drop({ creatine: h.creatine === true, water: h.water === true, grams: num(h.grams, 0.5, 50), remind: num(h.remind, 0, 23) ?? 20, goal: Math.round(num(h.goal, 250, 15000) ?? DEFAULT_HABITS.goal) }) : null);
 export const cleanHabitAct = (a) => {
   const id = str(a?.id, 20), date = isDate(a?.date) ? a.date : null;
   if (!id || !date) return null;
@@ -429,10 +478,14 @@ export const waterDone = (ml, goal) => ml >= goal - 15; // within half an ounce
 export const fmtWater = (ml, u) => (u === 'lb' ? `${Math.round(ml / OZ)} oz` : `${fmtNum(Math.round(ml / 100) / 10)} L`);
 export const fmtGoal = (ml, u) => (u === 'lb' ? `${Math.round((ml / GAL) * 100) / 100} gal` : `${Math.round(ml / 10) / 100} L`);
 export const creatineStreak = (rows, today) => { let n = rows[today]?.creatine ? 1 : 0; for (let d = addDays(today, -1); rows[d]?.creatine; d = addDays(d, -1)) n++; return n; };
-export const habitList = (cfg, row, u) => {
+// 0 turns the evening check-in off; 8 PM unless you choose otherwise
+export const remindHour = (cfg) => (cfg?.creatine ? cfg.remind ?? 20 : 0);
+export const creatineDue = (cfg, row, hour) => !!remindHour(cfg) && !row?.creatine && hour >= remindHour(cfg);
+export const hourIn = (tz, now = new Date()) => { try { return Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(now)); } catch { return now.getUTCHours(); } };
+export const habitList = (cfg, row, u, hour = 0) => {
   if (!cfg) return [];
   const ml = row?.water || 0, out = [];
-  if (cfg.creatine) out.push({ id: 'creatine', name: 'Creatine', done: !!row?.creatine, detail: cfg.grams ? `${cfg.grams} g` : '' });
+  if (cfg.creatine) out.push({ id: 'creatine', name: 'Creatine', done: !!row?.creatine, due: creatineDue(cfg, row, hour), detail: cfg.grams ? `${cfg.grams} g` : '' });
   if (cfg.water) out.push({
     id: 'water', name: 'Water', done: waterDone(ml, cfg.goal), detail: `${fmtWater(ml, u)} of ${fmtGoal(cfg.goal, u)}`,
     amount: u === 'lb' ? Math.round(ml / OZ) : Math.round(ml), goal: u === 'lb' ? Math.round((cfg.goal / OZ) * 10) / 10 : cfg.goal, unit: u === 'lb' ? 'oz' : 'ml', progress: Math.min(1, Math.round((ml / cfg.goal) * 100) / 100),
@@ -441,10 +494,10 @@ export const habitList = (cfg, row, u) => {
 };
 
 /* ---------- widget ---------- */
-export const widgetPayload = ({ days, plan, since, today, units, stats, name, crew = [], nudges = [], habits = [] }) => {
+export const widgetPayload = ({ days, plan, base = plan, blocks = [], since, today, units, stats, name, crew = [], nudges = [], habits = [] }) => {
   const day = days[today], focus = day?.focus || plannedFocus(plan, today), f = focus && FOCUS[focus];
   const wk = weekStats(days, plan, since, today), history = buildHistory(days, today);
-  const list = f ? (day?.ex?.length ? day.ex : exerciseList(focus, days, today)) : [];
+  const list = f ? (day?.ex?.length ? day.ex : listFor(focus, days, today, blocks, base)) : [];
   const tasks = day?.quick ? [] : list.map((e) => {
     const i = exInfo(e), s = suggest(e, history, today, units), n = workSets(e).length;
     return { name: i.name, target: targetText(i, s, units), sets_done: n, sets_goal: s.sets, done: n >= s.sets || (!!day?.done && n > 0) };
@@ -453,7 +506,9 @@ export const widgetPayload = ({ days, plan, since, today, units, stats, name, cr
   let next = null;
   for (let i = 1; i <= 14 && !next; i++) { const d = addDays(today, i), n = plannedFocus(plan, d); if (n) next = { date: d, weekday: WEEKDAYS[dow(d)], title: FOCUS[n].name }; }
   const left = wk.goal - wk.done;
+  const block = blockAt(blocks, today), late = habits.some((h) => h.due);
   const message = nudges.length ? `${nudges[0]} is waiting for your workout`
+    : late ? 'Creatine is not checked off yet'
     : status === 'done' ? (wk.complete ? 'Week complete. Enjoy it.' : `Done for today. ${left} to go this week.`)
     : status === 'active' ? 'In progress'
     : status === 'rest' ? (next ? `Rest day. ${next.title} on ${next.weekday}.` : 'Rest day')
@@ -463,5 +518,6 @@ export const widgetPayload = ({ days, plan, since, today, units, stats, name, cr
     progress: { done: tasks.filter((t) => t.done).length, total: tasks.length }, tasks,
     week: { done: wk.done, goal: wk.goal, days: wk.dates.map((d) => { const x = days[d]?.focus || plannedFocus(plan, d); return { date: d, title: x ? FOCUS[x].short : null, color: x ? FOCUS[x].color : null, done: !!days[d]?.done }; }) },
     habits, streak_weeks: liveStreak(stats, today), next, crew,
+    block: block && { name: blockInfo(block).name, week: blockWeekNo(block, today), weeks: block.weeks, phase: phaseOf(block, blockWeekNo(block, today)) },
   };
 };

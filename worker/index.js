@@ -1,7 +1,9 @@
 // Platemates server: a Cloudflare Worker with a D1 database. No dependencies.
 import { COLORS, REACTIONS, SHARE_LEVELS } from '../shared/catalog.js';
+import { cleanBlocks, composePlan } from '../shared/blocks.js';
+import { pushKeys, pushUrl, sendPush } from './push.js';
 import {
-  addDays, applyHabit, cleanCard, cleanDay, cleanHabitAct, cleanHabits, cleanOp, cleanPlan, diffDays, GAL, habitList, isDate, limitPub, liveDay, monday,
+  addDays, applyHabit, cleanCard, cleanDay, cleanHabitAct, cleanHabits, cleanOp, cleanPlan, diffDays, GAL, creatineDue, habitList, hourIn, isDate, limitPub, liveDay, monday,
   OZ, plannedFocus, pubDay, todayIn, widgetPayload,
 } from '../shared/logic.js';
 
@@ -54,11 +56,12 @@ const publicMe = (u, crews) => {
   const list = crews.map((c) => ({ id: c.id, name: c.name, code: c.code, owner: c.owner_id === u.id, plan: parse(c.plan), share: c.share }));
   return {
     id: u.id, username: u.username, name: u.name, color: u.color, units: u.units, plan: parse(u.plan), follow: u.follow || null, since: u.since,
-    widget: !!u.widget, widgetWrites: !!u.widget_rw, habits: parse(u.habits), crews: list, crew: list[0] || null, share: list[0]?.share || 'highlights',
+    widget: !!u.widget, widgetWrites: !!u.widget_rw, habits: parse(u.habits), blocks: parse(u.blocks), crews: list, crew: list[0] || null, share: list[0]?.share || 'highlights',
   };
 };
 const crewsOf = async (db, u) => (await db.prepare('SELECT c.*, m.share, m.joined FROM memberships m JOIN crews c ON c.id = m.crew_id WHERE m.user_id = ? ORDER BY m.joined, c.id').bind(u.id).all()).results;
-const planOf = (u, crews) => parse(u.plan) || parse((crews.find((c) => c.id === u.follow) || crews[0])?.plan);
+const basePlan = (u, crews) => parse(u.plan) || parse((crews.find((c) => c.id === u.follow) || crews[0])?.plan);
+const planOf = (u, crews) => composePlan(basePlan(u, crews), parse(u.blocks));
 // The crew a request is about. Without an id it is the first one, as older app versions expect.
 const crewFor = async (db, u, id) => { const list = await crewsOf(db, u); return (id ? list.find((c) => c.id === id) : list[0]) || fail(404, 'You are not in that crew.'); };
 // Everyone who shares a crew with ?1, including ?1
@@ -171,11 +174,12 @@ const open = {
       id: random(8), username, name: text(body.name || username, 24, 'Name'), color: COLORS.includes(body.color) ? body.color : 'red',
       units: body.units === 'kg' ? 'kg' : 'lb', share: 'highlights', plan: null, follow: null, since, widget: null,
     };
+    u.blocks = body.blocks ? JSON.stringify(cleanBlocks(body.blocks) || []) : null;
     u.habits = body.habits ? JSON.stringify(cleanHabits(body.habits)) : null;
     if (body.plan) { const p = cleanPlan(body.plan); u.plan = p && JSON.stringify(p); }
     try {
-      await db.prepare('INSERT INTO users (id, username, name, color, salt, pass, recovery, units, tz, plan, since, created, habits) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(u.id, username, u.name, u.color, salt, pass, await sha(recovery), u.units, tz, u.plan, since, Date.now(), u.habits).run();
+      await db.prepare('INSERT INTO users (id, username, name, color, salt, pass, recovery, units, tz, plan, since, created, habits, blocks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(u.id, username, u.name, u.color, salt, pass, await sha(recovery), u.units, tz, u.plan, since, Date.now(), u.habits, u.blocks).run();
     } catch (e) { if (/UNIQUE/.test(e.message)) fail(409, 'That username is taken. Try another.'); throw e; }
     const joined = body.invite ? await joinCrew(db, u, body.invite).catch((e) => { if (e instanceof Fail) return null; throw e; }) : null;
     return { token: await startSession(db, u.id), recovery: prettyCode(recovery), me: publicMe(u, await crewsOf(db, u)), inviteFailed: !!body.invite && !joined };
@@ -228,7 +232,7 @@ const open = {
       const k = r.id, done = r.date === todayIn(r.tz) && !!parse(r.pub)?.done;
       seen.set(k, { name: r.name, color: r.color, done: done || !!seen.get(k)?.done });
     }
-    return widgetPayload({ days, plan: planOf(u, crews), since: u.since, today, units: u.units, stats: parse(u.stats, {}), name: u.name, crew: [...seen.values()], nudges: nudges.results.map((n) => n.name), habits: habitList(parse(u.habits), habit.results[0], u.units) });
+    return widgetPayload({ days, plan: planOf(u, crews), base: basePlan(u, crews), blocks: parse(u.blocks, []), since: u.since, today, units: u.units, stats: parse(u.stats, {}), name: u.name, crew: [...seen.values()], nudges: nudges.results.map((n) => n.name), habits: habitList(parse(u.habits), habit.results[0], u.units, hourIn(u.tz)) });
   },
 
   // Check off a habit. This is the only thing a widget key can change.
@@ -338,6 +342,7 @@ const authed = {
     if (SHARE_LEVELS.includes(body.share)) await db.prepare('UPDATE memberships SET share = ? WHERE user_id = ?').bind(body.share, user.id).run(); // older app versions
     if (body.follow !== undefined) set.follow = body.follow === null ? null : (await crewFor(db, user, String(body.follow))).id;
     if (typeof body.tz === 'string') set.tz = tzOf(body.tz);
+    if (body.blocks !== undefined) set.blocks = JSON.stringify(cleanBlocks(body.blocks) || fail(400, 'Those blocks could not be read.'));
     if (body.habits !== undefined) set.habits = JSON.stringify(cleanHabits(body.habits) || fail(400, 'Those habits could not be read.'));
     if (body.plan === null) set.plan = null;
     else if (body.plan !== undefined) set.plan = JSON.stringify(cleanPlan(body.plan) || fail(400, 'That plan could not be read.'));
@@ -351,9 +356,20 @@ const authed = {
     await limit(db, `delete:${ip}:${user.id}`, 10, 9e5);
     if (!isKey(body.key) || !same(await sha(user.salt + body.key), user.pass)) fail(401, 'That password is not right.');
     for (const c of await crewsOf(db, user)) await leaveCrew(db, user, c);
-    await db.batch(['live_members WHERE user_id', 'live_ops WHERE to_id', 'live_ops WHERE from_id', 'habits WHERE user_id', 'days WHERE user_id', 'sessions WHERE user_id', 'users WHERE id'].map((t) => db.prepare(`DELETE FROM ${t} = ?`).bind(user.id)));
+    await db.batch(['live_members WHERE user_id', 'live_ops WHERE to_id', 'live_ops WHERE from_id', 'habits WHERE user_id', 'push_subs WHERE user_id', 'days WHERE user_id', 'sessions WHERE user_id', 'users WHERE id'].map((t) => db.prepare(`DELETE FROM ${t} = ?`).bind(user.id)));
     return { ok: true };
   },
+
+  // Evening creatine reminder on this phone
+  'GET /push': async ({ db }) => ({ key: (await pushKeys(db)).public }),
+  'POST /push': async ({ db, env, user, body }) => {
+    if (!pushUrl(body.endpoint, env)) fail(400, 'This browser cannot get notifications from Platemates.');
+    const { n } = await db.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ? AND endpoint != ?').bind(user.id, body.endpoint).first();
+    if (n >= 5) await db.prepare('DELETE FROM push_subs WHERE endpoint = (SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY created LIMIT 1)').bind(user.id).run();
+    await db.prepare('INSERT INTO push_subs (endpoint, user_id, created) VALUES (?,?,?) ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, created = excluded.created').bind(body.endpoint, user.id, Date.now()).run();
+    return { ok: true };
+  },
+  'DELETE /push': async ({ db, user, body }) => { await db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').bind(String(body.endpoint || ''), user.id).run(); return { ok: true }; },
 
   'POST /widget-key': async ({ db, user }) => {
     const key = random(16);
@@ -405,7 +421,7 @@ const authed = {
     if (!crews.length) return { crew: null, crews: [] };
     const today = todayIn(user.tz), from = addDays(monday(today), -35);
     const [people, days, reactions, nudges, live] = (await db.batch([
-      db.prepare(`SELECT u.id, u.name, u.color, u.since, u.stats, u.tz, group_concat(b.crew_id || ':' || b.share) AS ties,
+      db.prepare(`SELECT u.id, u.name, u.color, u.since, u.stats, u.tz, u.blocks, group_concat(b.crew_id || ':' || b.share) AS ties,
                     COALESCE(u.plan, (SELECT c.plan FROM memberships x JOIN crews c ON c.id = x.crew_id WHERE x.user_id = u.id ORDER BY (c.id = u.follow) DESC, x.joined, c.id LIMIT 1)) AS plan
                   FROM memberships a JOIN memberships b ON b.crew_id = a.crew_id JOIN users u ON u.id = b.user_id WHERE a.user_id = ? GROUP BY u.id ORDER BY MIN(b.joined)`).bind(user.id),
       db.prepare(`SELECT user_id, date, pub, updated FROM days WHERE user_id IN (${MATES}) AND date >= ?2`).bind(user.id, from),
@@ -420,7 +436,7 @@ const authed = {
     return {
       now: Date.now(), crew: view[0], crews: view,
       people: people.map((p) => ({
-        id: p.id, name: p.name, color: p.color, share: share[p.id], crews: ties[p.id].map(([c]) => c), plan: parse(p.plan), since: p.since, today: todayIn(p.tz),
+        id: p.id, name: p.name, color: p.color, share: share[p.id], crews: ties[p.id].map(([c]) => c), plan: composePlan(parse(p.plan), parse(p.blocks)), since: p.since, today: todayIn(p.tz),
         stats: share[p.id] === 'checkins' ? { ...parse(p.stats, {}), total: undefined } : parse(p.stats, {}),
       })),
       days: days.flatMap((d) => {
@@ -456,13 +472,29 @@ const authed = {
   },
 };
 
+// Once an evening, to people who asked for it and have not checked creatine off yet.
+async function remind(env, at) {
+  const db = env.DB, { results } = await db.prepare(`SELECT p.endpoint, u.id, u.tz, u.habits, u.reminded FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.habits IS NOT NULL`).all();
+  const due = [];
+  for (const r of results) { const date = todayIn(r.tz, at); if (r.reminded !== date && creatineDue(parse(r.habits), null, hourIn(r.tz, at))) due.push({ ...r, date }); }
+  if (!due.length) return;
+  const { results: taken } = await db.prepare('SELECT user_id, date FROM habits WHERE creatine = 1 AND date >= ?').bind(addDays(at.toISOString().slice(0, 10), -1)).all();
+  const done = new Set(taken.map((t) => `${t.user_id} ${t.date}`)), keys = await pushKeys(db), q = [];
+  // the free plan allows 50 outgoing requests per run; anyone left over is picked up next hour
+  await Promise.all(due.filter((d) => !done.has(`${d.id} ${d.date}`)).slice(0, 40).map(async (d) => {
+    const ok = await sendPush(d.endpoint, keys, env).catch(() => true);
+    q.push(ok ? db.prepare('UPDATE users SET reminded = ? WHERE id = ?').bind(d.date, d.id) : db.prepare('DELETE FROM push_subs WHERE endpoint = ?').bind(d.endpoint));
+  }));
+  if (q.length) await db.batch(q);
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url), db = env.DB;
     const route = `${req.method} ${url.pathname.replace(/(.)\/+$/, '$1')}`;
     try {
-      const ctx = { req, url, db, ip: req.headers.get('CF-Connecting-IP') || 'local', body: {} };
+      const ctx = { req, url, db, env, ip: req.headers.get('CF-Connecting-IP') || 'local', body: {} };
       if (req.method !== 'GET') {
         const raw = await req.text();
         if (raw.length > 600_000) fail(413, 'That is too much to save at once.');
@@ -486,8 +518,10 @@ export default {
     }
   },
 
-  async scheduled(_event, env) {
-    const now = Date.now();
+  async scheduled(event, env) {
+    const now = event.scheduledTime || Date.now();
+    await remind(env, new Date(now)).catch((e) => console.error('remind', e));
+    if (new Date(now).getUTCHours() !== 9) return;
     await env.DB.batch([
       env.DB.prepare('DELETE FROM attempts WHERE at < ?').bind(now - 864e5),
       env.DB.prepare('DELETE FROM sessions WHERE expires < ?').bind(now),

@@ -3,7 +3,7 @@
 // training partner logs for you.
 import { signal } from '@preact/signals';
 import { exInfo } from '../shared/catalog.js';
-import { buildHistory, isBar, isRepeat, newBadges, recordFor, recordsFor, setCount, suggest, workSets } from '../shared/logic.js';
+import { buildHistory, gainText, isBar, isRepeat, newBadges, recordFor, recordsFor, setCount, suggest, workSets } from '../shared/logic.js';
 import { blankDay, celebration, days, me, plan, saveDay, today, toast, units } from './store.js';
 import { SKILLS, skillName, skillOf, skillStates } from '../shared/skills.js';
 import { burst, buzz } from './confetti.js';
@@ -47,7 +47,7 @@ export function logSet(date, item, set, { el, by, extra = {} } = {}) {
   if (learned) celebration.value = { kind: 'badge', badge: learned, opened: Object.keys(SKILLS).filter((k) => is[k].state === 'open' && was[k].state === 'locked') };
   else if (step && is[step.id].state !== 'done' && is[step.id].hits > was[step.id].hits) { burst(el, 30); toast(`${skillName(step.id)}: standard met. Do it again on another day to unlock it.`, { star: true, ms: 6000 }); }
   else if (fresh.length && history[e.id]?.length) celebration.value = { kind: 'badge', badge: fresh[0] };
-  else if (rec && !before) { burst(el, 46); toast(`New best on ${name}, up ${rec.gain}%`, { star: true }); }
+  else if (rec && !before) { burst(el, 46); toast(`New best on ${name}, ${gainText(rec, u)}`, { star: true }); }
   if (ex.every((x) => workSets(x).length >= suggest(x, history, date, u).sets)) rest.value = null;
   else if (date === now && !day.done && set.t !== 'warmup') { const total = isBar(exInfo(e).eq) ? 150 : 90; rest.value = { end: Date.now() + total * 1000, total }; }
   return true;

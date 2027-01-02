@@ -28,6 +28,8 @@ const P = {
   bell: <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4" />,
   share: <path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 13v6.5h14V13" />,
   skills: <><circle cx="12" cy="4.8" r="2.6" /><circle cx="5.5" cy="18.5" r="2.6" /><circle cx="18.5" cy="18.5" r="2.6" /><path d="M12 7.500v3.500M5.5 15.800c0-3 2.500-4.8 6.500-4.800s6.5 1.8 6.5 4.8" /></>,
+  blocks: <><rect x="3" y="5" width="8" height="6" rx="1.8" /><rect x="13" y="5" width="8" height="6" rx="1.8" /><rect x="3" y="14" width="18" height="5" rx="1.8" /></>,
+  up: <path d="M5 15l7-7 7 7" />, down: <path d="M5 9l7 7 7-7" />,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   sliders: <><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" /></>,
   swap: <path d="M4 8h14l-4-4M20 16H6l4 4" />, trash: <path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" />,
@@ -71,10 +73,11 @@ export const colorOf = (f) => FOCUS[f]?.color || 'steel';
 
 /* ---------- controls ---------- */
 export function Sheet({ title, onClose, children, wide }) {
-  const ref = useRef();
-  useEffect(() => { const d = ref.current; d.showModal(); return () => d.open && d.close(); }, []);
+  const ref = useRef(), gone = useRef(false);
+  // closing on the way out must not also close whichever sheet replaced this one
+  useEffect(() => { const d = ref.current; d.showModal(); return () => { gone.current = true; if (d.open) d.close(); }; }, []);
   return (
-    <dialog ref={ref} class={`sheet ${wide ? 'wide' : ''}`} aria-label={title} onClose={onClose} onClick={(e) => e.target === ref.current && onClose()}>
+    <dialog ref={ref} class={`sheet ${wide ? 'wide' : ''}`} aria-label={title} onClose={() => gone.current || onClose()} onClick={(e) => e.target === ref.current && onClose()}>
       <div class="sheet-in">
         <header class="sheet-head"><h2>{title}</h2><button class="iconbtn" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>
         {children}

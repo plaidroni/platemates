@@ -2,7 +2,9 @@
 // so logging never waits for the network.
 import { batch, computed, signal } from '@preact/signals';
 import { api, hasServer, setToken } from './api.js';
-import { applyHabit, buildHistory, hasLog, makeStats, plannedFocus, setCount, todayIn, weekStats, weekStreak, exerciseList } from '../shared/logic.js';
+import { disablePush } from './push.js';
+import { applyHabit, buildHistory, hasLog, makeStats, plannedFocus, setCount, todayIn, weekStats, weekStreak } from '../shared/logic.js';
+import { composePlan, listFor } from '../shared/blocks.js';
 
 const KEY = 'platemates';
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -11,9 +13,10 @@ const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch 
 const write = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
 const saved = read(KEY) || {};
-const guest = () => ({ name: '', color: 'red', units: /-(US|LR|MM)$/.test(navigator.language) ? 'lb' : 'kg', share: 'highlights', plan: null, habits: null, since: localToday(), crew: null });
+const guest = () => ({ name: '', color: 'red', units: /-(US|LR|MM)$/.test(navigator.language) ? 'lb' : 'kg', share: 'highlights', plan: null, habits: null, blocks: null, since: localToday(), crew: null });
 
 export const today = signal(localToday());
+export const hour = signal(new Date().getHours());
 export const session = signal(saved.token || null);
 export const me = signal(saved.me || guest());
 export const days = signal(saved.days || {});
@@ -33,7 +36,10 @@ export const units = computed(() => me.value.units);
 export const crews = computed(() => me.value.crews || (me.value.crew ? [{ share: me.value.share, ...me.value.crew }] : []));
 // the crew whose plan you train by when you have none of your own
 export const planCrew = computed(() => crews.value.find((c) => c.id === me.value.follow) || crews.value[0] || null);
-export const plan = computed(() => me.value.plan || planCrew.value?.plan || null);
+export const basePlan = computed(() => me.value.plan || planCrew.value?.plan || null); // your normal week
+export const blocks = computed(() => me.value.blocks || []);
+export const plan = computed(() => composePlan(basePlan.value, blocks.value)); // with training blocks laid over it
+export const planList = (focus, date) => listFor(focus, days.value, date, blocks.value, basePlan.value);
 export const history = computed(() => buildHistory(days.value, today.value));
 export const week = computed(() => weekStats(days.value, plan.value, me.value.since, today.value));
 export const streak = computed(() => weekStreak(days.value, plan.value, me.value.since, today.value));
@@ -64,9 +70,9 @@ export const celebration = signal(null);
 export const focusOf = (date) => days.value[date]?.focus || plannedFocus(plan.value, date);
 export const blankDay = (date) => {
   const d = days.value[date];
-  if (d && !d.deleted) return d.ex?.length || !d.focus ? d : { ...d, ex: exerciseList(d.focus, days.value, date) };
+  if (d && !d.deleted) return d.ex?.length || !d.focus ? d : { ...d, ex: planList(d.focus, date) };
   const focus = plannedFocus(plan.value, date);
-  return { date, focus, done: false, ex: focus ? exerciseList(focus, days.value, date) : [], ...(d?.opSeq && { opSeq: d.opSeq }) };
+  return { date, focus, done: false, ex: focus ? planList(focus, date) : [], ...(d?.opSeq && { opSeq: d.opSeq }) };
 };
 export function saveDay(date, change) {
   const next = { ...blankDay(date), ...change, date, updated: Date.now() };
@@ -84,7 +90,7 @@ const patchLocal = (p) => { me.value = { ...me.value, ...p }; persist(); };
 
 /* ---------- habits ---------- */
 export function habitAct(a) {
-  const act = { ...a, id: Math.random().toString(36).slice(2, 12), date: today.value };
+  const act = { ...a, id: Math.random().toString(36).slice(2, 12), date: a.date || today.value };
   habits.value = { ...habits.value, [act.date]: applyHabit(habits.value[act.date] || {}, act) };
   if (session.value) habitQueue.push(act);
   persist(); schedulePush();
@@ -180,6 +186,7 @@ export function signOutLocal(keep = false) {
 export async function signOut() {
   if (dirty.size || habitQueue.length) await sync();
   if (dirty.size || habitQueue.length) throw new Error('Some workouts are not saved to your account yet. Connect to the internet, then sign out.');
+  await disablePush();
   await api('POST', '/auth/logout').catch(() => {});
   signOutLocal();
 }
@@ -190,15 +197,22 @@ export async function updateMe(patch) {
   try { const r = await api('PATCH', '/me', patch); me.value = { ...r.me, since: me.value.since }; persist(); if (crewData.value) loadCrew(); }
   catch (e) { me.value = before; persist(); throw e; }
 }
+// Changes the training blocks. A workout already opened today but not started picks up the change.
+export async function saveBlocks(next) {
+  const d = days.value[today.value];
+  if (d && !d.deleted && !d.done && !setCount(d)) clearDay(today.value);
+  await updateMe({ blocks: next });
+}
 export const setMe = (m) => { me.value = { ...m, since: me.value.since }; persist(); };
 export const setWidgetKey = (k) => { widgetKey.value = k; persist(); };
 
 /* ---------- staying fresh ---------- */
-const wake = () => { today.value = localToday(); sync(); };
+const tick = () => { today.value = localToday(); hour.value = new Date().getHours(); };
+const wake = () => { tick(); sync(); };
 document.addEventListener('visibilitychange', () => { document.hidden ? flush() : wake(); });
 addEventListener('online', () => sync());
 let n = 0;
-setInterval(() => { if (!document.hidden) { today.value = localToday(); if (crews.value.length && (n++ % 3 === 0 || (crewData.value?.people?.length || 0) < 40)) loadCrew(); } }, 45000);
+setInterval(() => { if (!document.hidden) { tick(); if (crews.value.length && (n++ % 3 === 0 || (crewData.value?.people?.length || 0) < 40)) loadCrew(); } }, 45000);
 if (session.value) { sync(); api('PATCH', '/me', { tz }).catch(() => {}); }
 
 export { tz };

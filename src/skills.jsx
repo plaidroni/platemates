@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { EX } from '../shared/catalog.js';
 import { BRANCHES, isHold, midName, nextSkills, SKILLS, skillInfo, skillName, skillProgress, skillSession, skillStates, standardText } from '../shared/skills.js';
+import { BLOCKS } from '../shared/blocks.js';
 import { blankDay, days, saveDay, today, toast } from './store.js';
 import { openNext } from './log.js';
 import { go, Icon, niceDate, Plate, Sheet } from './ui.jsx';
@@ -40,6 +41,9 @@ export function SkillsPage({ branch, focus }) {
 export const keep = (t) => t.replaceAll('-', '-\u2060'); // no line break after a hyphen
 const nearText = (id, s) => (s.near < 1 && s.best ? `Best ${bestText(id, s.best)}. Standard ${standardText(SKILLS[id])}.` : `Standard met once. Do it again on another day.`);
 
+// The training block that fits where you are in a branch
+const blockFor = (branch, st) => ({ push: 'foundations', dips: 'pull-dip', pull: st['pull-up'].state !== 'done' ? 'first-pull-up' : st['chest-to-bar-pull-up'].state === 'done' || st['straight-bar-dip'].state === 'done' ? 'muscle-up' : 'pull-dip', legs: 'pistol', core: 'foundations', handstand: st['freestanding-handstand'].state === 'done' ? 'handstand-push-up' : 'handstand' })[branch] || (st['tuck-front-lever'].state === 'done' ? 'levers-planche' : 'straight-arm');
+
 function Tree({ branch, st, focus, onOpen }) {
   const b = BRANCHES[branch], steps = list.filter((s) => s.branch === branch), rows = [...new Set(steps.map((s) => s.row))].sort((p, q) => p - q);
   const y = (s) => rows.indexOf(s.row) * ROW, H = rows.length * ROW, ref = useRef();
@@ -49,6 +53,7 @@ function Tree({ branch, st, focus, onOpen }) {
     <section class={`tree c-${b.color}`} aria-label={`${b.name} branch`}>
       <p class="quiet">Leads to: {b.goal.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}</p>
       {b.note && <p class="note small">{b.note}</p>}
+      <button class="textbtn" onClick={() => go(`program/add/${blockFor(branch, st)}`)}><Icon name="calendar" size={18} />Plan a {BLOCKS[blockFor(branch, st)].name.toLowerCase()} block</button>
       <div class="tree-body" ref={ref} style={{ height: `${H}px` }}>
         <svg viewBox={`0 0 300 ${H}`} preserveAspectRatio="none" aria-hidden="true">
           {edges.map(({ from, to, on }) => {

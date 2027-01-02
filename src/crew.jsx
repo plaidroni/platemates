@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { FOCUS, REACTIONS } from '../shared/catalog.js';
-import { addDays, badgeInfo, diffDays, fmtSet, fmtShort, liveStreak, plannedFocus, toUnit, weekStats } from '../shared/logic.js';
+import { addDays, badgeInfo, diffDays, fmtSet, fmtShort, gainText, liveStreak, plannedFocus, toUnit, weekStats } from '../shared/logic.js';
 import { api, hasServer } from './api.js';
 import { crewData, crews, crewTab, loadCrew, me, session, setMe, today, toast, units } from './store.js';
 import { Avatar, back, copy, Err, go, Icon, niceDate, Plate, Sheet, Star, useAction, WeekBar } from './ui.jsx';
@@ -109,7 +109,7 @@ function Feed({ people, only }) {
               <Plate color={FOCUS[d.focus]?.color} size={40}>{[...p.name][0]}</Plate>
               <div class="post-body">
                 <p><strong>{self ? 'You' : p.name}</strong> did {(FOCUS[d.focus]?.name || 'a workout').toLowerCase()}{bits && <span class="quiet"> {bits}</span>}</p>
-                {(d.prs?.length > 0 || d.badges?.length > 0) && <ul class="wins">{(d.badges || []).map((b) => <li key={b}><Star />{badgeInfo(b, u).title}</li>)}{(d.prs || []).map((x) => <li key={x.id}><Star />New best on {x.name.toLowerCase()}, up {x.gain}%{x.r ? ` (${fmtSet(x.kind, x, u)})` : ''}</li>)}</ul>}
+                {(d.prs?.length > 0 || d.badges?.length > 0) && <ul class="wins">{(d.badges || []).map((b) => <li key={b}><Star />{badgeInfo(b, u).title}</li>)}{(d.prs || []).map((x) => <li key={x.id}><Star />New best on {x.name.toLowerCase()}, {gainText(x, u)}{x.r ? ` (${fmtSet(x.kind, x, u)})` : ''}</li>)}</ul>}
                 {only && d.top?.length > 0 && <ul class="tops">{d.top.map((t) => <li key={t.name}><span>{t.name}</span><span class="quiet">{fmtSet(t.kind, t, u)}{t.kind === 'weight' ? ` ${u}` : ''}</span></li>)}</ul>}
                 <Reactions d={d} self={self} name={name} />
               </div>

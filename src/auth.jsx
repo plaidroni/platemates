@@ -32,7 +32,7 @@ export function SignUp() {
     const username = f.username.trim();
     if (!/^[a-zA-Z0-9_.]{3,20}$/.test(username)) throw new Error('Usernames are 3 to 20 letters, numbers, dots or underscores.');
     const first = Object.keys(days.value).filter((d) => hasLog(days.value[d])).sort()[0] || today.value;
-    const r = await api('POST', '/auth/signup', { username, name: f.name.trim(), color: f.color, units: me.value.units, tz, since: first, plan: me.value.plan || undefined, habits: me.value.habits || undefined, invite: pending.get() || undefined, key: await deriveKey(username, f.password) });
+    const r = await api('POST', '/auth/signup', { username, name: f.name.trim(), color: f.color, units: me.value.units, tz, since: first, plan: me.value.plan || undefined, habits: me.value.habits || undefined, blocks: me.value.blocks || undefined, invite: pending.get() || undefined, key: await deriveKey(username, f.password) });
     pending.set(null);
     if (r.inviteFailed) toast('That invite link no longer works. Ask your friend for a new one.', { ms: 7000 });
     setCode(r); // sign in after the code has been shown
